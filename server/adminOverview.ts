@@ -3,7 +3,6 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export interface AdminOverview {
   players: number;
   saves: number;
-  wallets: number;
   adChainSlots: number;
   rewardTransactions: number;
   dailyDistributions: number;
@@ -16,14 +15,13 @@ async function countRows(supabase: SupabaseClient, table: string): Promise<numbe
 }
 
 export async function getAdminOverview(supabase: SupabaseClient): Promise<AdminOverview> {
-  const [players, saves, wallets, adChainSlots, rewardTransactions, dailyDistributions] = await Promise.all([
+  const [players, saves, adChainSlots, rewardTransactions, dailyDistributions] = await Promise.all([
     countRows(supabase, 'profiles'),
     countRows(supabase, 'player_saves'),
-    countRows(supabase, 'wallets'),
     countRows(supabase, 'player_ad_chain'),
     countRows(supabase, 'ad_reward_transactions'),
     countRows(supabase, 'ad_daily_distributions'),
   ]);
 
-  return { players, saves, wallets, adChainSlots, rewardTransactions, dailyDistributions };
+  return { players, saves, adChainSlots, rewardTransactions, dailyDistributions };
 }

@@ -1,28 +1,46 @@
 # Supabase foundation and relational game schema
 
-يستخدم المشروع حاليًا مسارين متوازيين:
+يستخدم المشروع الآن الحفظ العلائقي كمصدر الحالة الدائم. يحتفظ جدول
+`player_saves` بالهوية وإصدار الحالة ووقت التحديث فقط؛ وقد أُزيل العمود
+`game_state` نهائيًا في migration `202612040006_player_state_sections.sql`.
 
-- `player_saves`: لقطة `GameState` كاملة بصيغة JSONB، وهي حد التوافق الانتقالي حتى لا تتوقف اللعبة أثناء نقل الميزات.
-- الجداول العلائقية الجديدة: الأساس طويل الأجل لكل نظام لعبة، وتُرحّل إليها الميزات تدريجيًا بدل الاعتماد النهائي على JSONB.
+تُحفظ الحالة في ثمانية أقسام مستقلة داخل `player_state_sections`:
+`profile`, `eggs`, `content`, `market`, `alliance`, `competition`, `stats`,
+و`settings`. أما العملات والتنانين والمخزون والمهام فتُحفظ في جداولها
+المتخصصة، ويعيد التطبيق تركيب `GameState` عند التحميل.
 
-تم تطبيق migration `202612040004_relational_game_schema.sql` على مشروع `dragon-play-amf`. وهي تنشئ:
+تم تطبيق migrations `202612040004_relational_game_schema.sql` و
+`202612040005_seed_daily_missions.sql` و
+`202612040006_player_state_sections.sql` و
+`202612060001_drop_legacy_wallets.sql` و
+`202612060002_player_social_state.sql` على مشروع `dragon-play-amf`. وهي
+تنشئ أو تهيئ:
 
 - `player_wallets` للعملات الخمس فقط: `corn`, `stars`, `amf`, `alliance_coins`, `medals`.
 - `dragons` و`inventory`.
 - `missions` و`player_missions`.
+- `player_state_sections` لأقسام الحالة الثمانية.
+- `player_social_state` لحفظ المزادات والأسواق ودليل التحالفات بشكل دائم لكل لاعب.
 - `battles` و`battle_results`.
 - `leaderboard_snapshots`.
 - `auctions` و`auction_bids`.
 - `ad_sessions` و`ad_rewards` مع مفاتيح idempotency.
 - `admin_roles` و`admin_audit_log`.
 
-تم تفعيل RLS على كل جدول جديد. قراءة بيانات اللاعب مقيدة بـ `auth.uid()`، بينما العمليات الحساسة مثل منح المكافآت، تسوية المزادات، تعديل الأرصدة وسجل الإدارة يجب أن تمر عبر خادم موثوق باستخدام المفتاح السري غير المكشوف للمتصفح.
+تم تفعيل RLS على كل جدول جديد. قراءة بيانات اللاعب مقيدة بـ `auth.uid()`،
+بينما العمليات الحساسة مثل منح المكافآت، تسوية المزادات، تعديل الأرصدة
+وسجل الإدارة يجب أن تمر عبر خادم موثوق باستخدام المفتاح السري غير المكشوف
+للمتصفح.
 
 ## الحالة الحالية
 
-واجهة اللعبة ما زالت تقرأ وتكتب `player_saves` للحفاظ على التشغيل أثناء مرحلة الترحيل. إضافة الجداول لا تعني أن كل إجراء في الواجهة أصبح يستخدمها بعد؛ المرحلة التالية هي بناء repositories وعمليات خادمية لكل نطاق، ثم نقل البيانات والتحقق من المعاملات قبل إيقاف الاعتماد على JSONB.
-
-لا يتم استخدام `localStorage` أو `sessionStorage`. حالة اللاعب غير المرتبط بهوية مصادق عليها تبقى في الذاكرة فقط.
+مسار اللعبة الحالي يستخدم `relationalGameRepository.ts` و
+`relationalPlayerStateService.ts` للحالة الأساسية، و
+`socialPersistenceService.ts` للمزادات والتحالفات. لا يقرأ أو يكتب
+`player_saves.game_state`. لا يُستخدم `localStorage` أو `sessionStorage`؛
+والحالة غير المرتبطة بهوية مصادق عليها تبقى في الذاكرة فقط. الحالة الاجتماعية
+تُحفظ كسnapshot سحابي لكل لاعب؛ أما التسوية التنافسية بين لاعبين فتحتاج مسارًا
+خادميًا transactional قبل تشغيل اقتصاد متعدد اللاعبين بالكامل.
 
 ## إعداد عميل المتصفح
 
@@ -34,10 +52,15 @@
 
 1. افتح **Authentication → Providers** في مشروع `dragon-play-amf`.
 2. فعّل **Anonymous Sign-Ins**. الجلسة المجهولة المؤقتة تسمح بربط
-   `profiles.id` و`player_saves.player_id` و`wallets.player_id` مع `auth.uid()`.
+   `profiles.id` و`player_saves.player_id` و`player_wallets.player_id` مع
+   `auth.uid()`.
 3. أبقِ سياسات RLS الحالية مفعّلة. المستخدم المجهول يستخدم دور قاعدة البيانات
-   `authenticated`، لذلك يجب أن تتضمن السياسات دائمًا شرط ملكية الصف؛ لا تضف سياسة عامة من نوع `to authenticated using (true)`.
+   `authenticated`، لذلك يجب أن تتضمن السياسات دائمًا شرط ملكية الصف؛ لا تضف
+   سياسة عامة من نوع `to authenticated using (true)`.
 4. أضف المفتاح العام إلى بيئة النشر باسم
-   `VITE_SUPABASE_PUBLISHABLE_KEY`.
+   `VITE_SUPABASE_PUBLISHABLE_KEY`، وأضف `VITE_SUPABASE_URL` بعنوان مشروع
+   Supabase الصحيح.
 
-Anonymous Auth هوية مؤقتة فقط إلى أن يتحقق الخادم من Telegram `initData` ويربط `telegram_user_id` الموثق بحساب Auth. لا يحتفظ عميل المتصفح بجلسة Auth؛ لذلك يجب أن يعيد مسار Telegram الموثق تهيئة الهوية عند بدء الجلسة.
+Anonymous Auth هوية مؤقتة فقط إلى أن يتحقق الخادم من Telegram `initData`
+ويربط `telegram_user_id` الموثق بحساب Auth. لا يحتفظ عميل المتصفح بجلسة Auth؛
+لذلك يجب أن يعيد مسار Telegram الموثق تهيئة الهوية عند بدء الجلسة.

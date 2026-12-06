@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialGameState } from '../src/data/gameData.ts';
-import { mergeGameStateSections, splitGameState } from '../src/services/relationalStateSections.ts';
+import {
+  mergeGameStateSections,
+  splitGameState,
+  type RelationalSectionKey,
+  type RelationalSectionRow,
+} from '../src/services/relationalStateSections.ts';
 
 test('splits GameState into eight independently persisted sections', () => {
   const state = createInitialGameState();
@@ -25,4 +30,24 @@ test('merges persisted sections back into a base GameState', () => {
   assert.equal(merged.username, 'Relational Player');
   assert.equal(merged.muted, true);
   assert.deepEqual(merged.grid, state.grid);
+});
+
+test('restores a complete GameState from all eight persisted relational section rows', () => {
+  const state = createInitialGameState();
+  const sections = splitGameState(state);
+  const rows = (Object.keys(sections) as RelationalSectionKey[]).map((section_key) => ({
+    section_key,
+    state_version: 7,
+    data: sections[section_key],
+  })) satisfies RelationalSectionRow[];
+
+  const restored = mergeGameStateSections(
+    state,
+    Object.fromEntries(rows.map((row) => [row.section_key, row.data])),
+  );
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(splitGameState(restored))),
+    JSON.parse(JSON.stringify(sections)),
+  );
 });

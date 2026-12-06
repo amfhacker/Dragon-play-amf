@@ -6,7 +6,6 @@ test('returns aggregate player and reward counts for an authorized admin', async
   const counts: Record<string, number> = {
     profiles: 4,
     player_saves: 3,
-    wallets: 4,
     player_ad_chain: 20,
     ad_reward_transactions: 2,
     ad_daily_distributions: 2,
@@ -24,7 +23,6 @@ test('returns aggregate player and reward counts for an authorized admin', async
   assert.deepEqual(await getAdminOverview(supabase), {
     players: 4,
     saves: 3,
-    wallets: 4,
     adChainSlots: 20,
     rewardTransactions: 2,
     dailyDistributions: 2,

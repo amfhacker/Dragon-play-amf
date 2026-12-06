@@ -27,8 +27,8 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      storage: 'localStorage',
-      adChainStorage: 'sqlite',
+      persistence: 'supabase-relational',
+      adChain: IS_PROD ? 'serverless-supabase-route-required' : 'development-adapter',
       timestamp: Date.now(),
     });
   });
