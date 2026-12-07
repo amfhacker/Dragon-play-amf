@@ -366,7 +366,7 @@ export function createSupabaseAdChainStore(client: SupabaseClient): AdChainServe
 
 export function getSupabaseServerClient(): SupabaseClient | null {
   const url = (process.env.SUPABASE_URL ?? '').trim();
-  const secretKey = (process.env.SUPABASE_SECRET_KEY ?? '').trim();
+  const secretKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
   if (!url || !secretKey) return null;
   return createClient(url, secretKey, { auth: { autoRefreshToken: false, persistSession: false } });
 }
