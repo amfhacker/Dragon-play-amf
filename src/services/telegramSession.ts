@@ -8,6 +8,11 @@ export interface TelegramBootstrapResult {
   binding: 'create' | 'update';
 }
 
+interface TelegramBootstrapErrorResponse {
+  ok?: false;
+  code?: string;
+}
+
 export async function bootstrapTelegramSession(): Promise<TelegramBootstrapResult | null> {
   const initData = getTelegramRawInitData();
   const supabase = getSupabaseBrowserClient();
@@ -29,6 +34,22 @@ export async function bootstrapTelegramSession(): Promise<TelegramBootstrapResul
     headers: request.headers,
     body: request.body,
   });
-  if (!response.ok) return null;
-  return (await response.json()) as TelegramBootstrapResult;
+
+  let payload: TelegramBootstrapResult | TelegramBootstrapErrorResponse | null = null;
+  try {
+    payload = (await response.json()) as TelegramBootstrapResult | TelegramBootstrapErrorResponse;
+  } catch {
+    // Keep the generic status below when the server does not return JSON.
+  }
+
+  if (!response.ok || !payload?.ok) {
+    const code = payload && 'code' in payload ? payload.code : undefined;
+    console.warn('[telegram bootstrap] request failed', {
+      status: response.status,
+      code,
+    });
+    return null;
+  }
+
+  return payload;
 }

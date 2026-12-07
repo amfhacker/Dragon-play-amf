@@ -10,7 +10,10 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
   browserClient = config
     ? createClient(config.url, config.publishableKey, {
         auth: {
-          persistSession: true‎,
+          // Keep the anonymous Auth identity stable across reloads. The Telegram
+          // bootstrap binds profiles.id to this auth.users id; creating a new
+          // anonymous user on every reload causes TELEGRAM_ALREADY_BOUND.
+          persistSession: true,
           autoRefreshToken: true,
           detectSessionInUrl: false,
         },
