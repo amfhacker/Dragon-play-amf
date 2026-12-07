@@ -45,7 +45,7 @@
 ## إعداد عميل المتصفح
 
 يستخدم العميل رابط المشروع ومفتاح `publishable` فقط. لا تضع
-`SUPABASE_SECRET_KEY` أو `TELEGRAM_BOT_TOKEN` داخل متغير يبدأ بـ `VITE_` أو
+`SUPABASE_SERVICE_ROLE_KEY` أو `TELEGRAM_BOT_TOKEN` داخل متغير يبدأ بـ `VITE_` أو
 داخل الحزمة المنشورة أو مستودع GitHub.
 
 قبل تفعيل مسار جلسة العميل في النشر:
