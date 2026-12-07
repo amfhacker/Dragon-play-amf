@@ -44,7 +44,7 @@ export async function handleTelegramBootstrap(
 ): Promise<void> {
   const botToken = (process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
   const supabaseUrl = (process.env.SUPABASE_URL ?? '').trim();
-  const supabaseSecretKey = (process.env.SUPABASE_SECRET_KEY ?? '').trim();
+  const supabaseSecretKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
   if (!botToken || !supabaseUrl || !supabaseSecretKey) {
     res.status(503).json({ ok: false, code: 'TELEGRAM_SUPABASE_NOT_CONFIGURED' });
     return;
