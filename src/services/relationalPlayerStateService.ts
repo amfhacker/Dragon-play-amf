@@ -1,7 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { GameState } from '../types/game.ts';
 import { loadSavedState } from '../engine/storage.ts';
-import { createRelationalGameService, createSupabaseRelationalRepository } from './relationalGameRepository.ts';
+import {
+  createRelationalGameService,
+  createSupabaseRelationalRepository,
+  type RelationalGameRepository,
+} from './relationalGameRepository.ts';
 import {
   RELATIONAL_SECTIONS,
   mergeGameStateSections,
@@ -15,6 +19,7 @@ import { getSupabaseBrowserClient } from './supabaseClient.ts';
 export type RelationalStateLoadResult =
   | { kind: 'unavailable'; reason: 'NO_PLAYER' | 'NO_CLIENT' }
   | { kind: 'empty' }
+  | { kind: 'incomplete'; reason: 'STATE_ROWS_MISSING' | 'DRAGONS_MISSING' }
   | { kind: 'found'; gameState: GameState; stateVersion: number };
 
 export type RelationalStateSaveResult =
@@ -55,19 +60,39 @@ function createSupabaseSectionRepository(client: SupabaseClient): SectionReposit
 export function createRelationalPlayerStateService(
   client: SupabaseClient,
   sections: SectionRepository = createSupabaseSectionRepository(client),
+  repository: RelationalGameRepository = createSupabaseRelationalRepository(client),
 ) {
-  const core = createRelationalGameService(createSupabaseRelationalRepository(client));
+  const core = createRelationalGameService(repository);
 
   return {
-    async load(playerId: string | null): Promise<RelationalStateLoadResult> {
+    async load(
+      playerId: string | null,
+      options: { allowUninitialized?: boolean } = {},
+    ): Promise<RelationalStateLoadResult> {
       if (!playerId) return { kind: 'unavailable', reason: 'NO_PLAYER' };
       const [coreResult, sectionRows] = await Promise.all([
         core.loadCore(playerId),
         sections.load(playerId),
       ]);
       if (coreResult.kind === 'unavailable') return coreResult;
-      if (coreResult.kind === 'empty') return { kind: 'empty' };
-      if (coreResult.kind !== 'loaded') return { kind: 'empty' };
+      if (coreResult.kind === 'empty') {
+        return options.allowUninitialized && sectionRows.length === 0
+          ? { kind: 'empty' }
+          : { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
+      }
+      if (coreResult.kind !== 'loaded') {
+        return { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
+      }
+
+      const hasCoreState = coreResult.rows.dragons.length > 0 || coreResult.rows.inventory.length > 0;
+      if (!sectionRows.length && !hasCoreState) {
+        return options.allowUninitialized
+          ? { kind: 'empty' }
+          : { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
+      }
+      if (sectionRows.length > 0 && coreResult.rows.dragons.length === 0) {
+        return { kind: 'incomplete', reason: 'DRAGONS_MISSING' };
+      }
 
       const base = loadSavedState().state;
       const sectionData: Partial<Record<RelationalSectionKey, RelationalSectionData>> = {};

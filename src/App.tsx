@@ -46,6 +46,8 @@ export function App() {
     openPassModal,
     state,
     hasSave,
+    sessionStatus,
+    retrySession,
     toast,
     auctionVisualAlert,
     dismissAuctionVisualAlert,
@@ -187,6 +189,37 @@ export function App() {
     handleToggleHaptics,
     handleToggleDragonMotion,
   } = useGameController();
+
+  if (!import.meta.env.DEV && sessionStatus.kind !== 'ready') {
+    const message = sessionStatus.kind === 'checking'
+      ? 'جارٍ التحقق من حسابك واستعادة تقدمك المحفوظ…'
+      : sessionStatus.code === 'MISSING_TELEGRAM_INIT_DATA'
+        ? 'افتح اللعبة من زرها داخل Telegram حتى نتحقق من حسابك.'
+        : sessionStatus.code === 'TELEGRAM_ALREADY_BOUND'
+          ? 'هذا الحساب مرتبط بملف لاعب محفوظ. لم نغيّر ملكيته أو نكتب فوق بياناته؛ استعادة جلسة جديدة تحتاج إجراء استرداد آمن.'
+          : sessionStatus.code.startsWith('PLAYER_')
+            ? 'تعذّر تحميل حفظ هذا اللاعب كاملًا. أوقفنا الدخول كي لا نكتب فوق التقدم المحفوظ.'
+            : 'تعذّر التحقق من الجلسة أو الاتصال بقاعدة البيانات. لم نبدأ لعبة مؤقتة.';
+
+    return (
+      <main className="h-full w-full flex items-center justify-center bg-[#080a10] text-slate-100 px-6" dir="rtl">
+        <section className="w-full max-w-md rounded-3xl border border-slate-700 bg-[#12151f] p-6 text-center shadow-2xl" aria-live="polite">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-400/10 text-2xl">🐉</div>
+          <h1 className="mb-3 text-xl font-black">التحقق من حساب اللاعب</h1>
+          <p className="mb-6 text-sm leading-7 text-slate-300">{message}</p>
+          {sessionStatus.kind === 'error' && (
+            <button
+              type="button"
+              onClick={retrySession}
+              className="min-h-11 rounded-xl bg-amber-400 px-6 font-extrabold text-slate-950 transition hover:bg-amber-300"
+            >
+              إعادة المحاولة
+            </button>
+          )}
+        </section>
+      </main>
+    );
+  }
 
   if (screen === 'TITLE') {
     return (

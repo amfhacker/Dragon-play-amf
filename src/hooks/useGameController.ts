@@ -72,7 +72,7 @@ import {
   subscribeTelegramLifecycle,
   triggerTelegramHaptic,
 } from '../utils/telegram';
-import { bootstrapTelegramSession } from '../services/telegramSession';
+import { bootstrapTelegramSession, TelegramBootstrapError } from '../services/telegramSession';
 import { getSocialPersistenceService, type SocialSnapshot } from '../services/socialPersistenceService';
 import {
   getRelationalPlayerStateService,
@@ -155,6 +155,10 @@ function buildDefaultAuctionMarkets(nowMs = Date.now()): AuctionMarketSnapshot[]
 
 export type ActiveModal = null | 'TOURNAMENT' | 'PASS' | 'WALLET' | 'PAUSE' | 'RANKINGS';
 export type GodsSubTab = 'TREASURES' | 'TASKS' | 'GODS' | 'SHOP';
+export type PlayerSessionStatus =
+  | { kind: 'checking' }
+  | { kind: 'ready' }
+  | { kind: 'error'; code: string };
 
 function playReceiptSound(sound?: SoundEffectKind) {
   if (!sound) return;
@@ -218,6 +222,9 @@ export function useGameController() {
   const [passInitialTab, setPassInitialTab] = useState<'SEASON' | 'DAILY'>('SEASON');
   const [state, setState] = useState<GameState>(initialLoaded.state);
   const [hasSave, setHasSave] = useState<boolean>(initialLoaded.hasSave);
+  const [sessionStatus, setSessionStatus] = useState<PlayerSessionStatus>({ kind: 'checking' });
+  const [sessionAttempt, setSessionAttempt] = useState(0);
+  const retrySession = useCallback(() => setSessionAttempt((attempt) => attempt + 1), []);
   const [offlineNoticeShown, setOfflineNoticeShown] = useState(false);
   const [timedBonusReadyAt, setTimedBonusReadyAt] = useState<number>(0);
   const [extraChestReadyAt, setExtraChestReadyAt] = useState<number>(() => initialLoaded.state.stats.extraChestReadyAt ?? 0);
@@ -825,15 +832,29 @@ export function useGameController() {
 
   useEffect(() => {
     let cancelled = false;
+    cloudSaveReadyRef.current = false;
+    setSessionStatus({ kind: 'checking' });
 
     void bootstrapTelegramSession()
       .then(async (bootstrap) => {
-        if (!bootstrap || cancelled) return;
-
-        const cloud = await playerSaveService.load(bootstrap.profileId);
         if (cancelled) return;
 
-        cloudPlayerIdRef.current = bootstrap.profileId;
+        const cloud = await playerSaveService.load(bootstrap.profileId, {
+          allowUninitialized: bootstrap.binding === 'create',
+        });
+        if (cancelled) return;
+
+        if (cloud.kind === 'incomplete') {
+          cloudPlayerIdRef.current = null;
+          setSessionStatus({ kind: 'error', code: `PLAYER_${cloud.reason}` });
+          return;
+        }
+        if (cloud.kind === 'unavailable') {
+          cloudPlayerIdRef.current = null;
+          setSessionStatus({ kind: 'error', code: `PLAYER_${cloud.reason}` });
+          return;
+        }
+
         if (socialPersistence) {
           try {
             const social = await socialPersistence.load(bootstrap.profileId);
@@ -855,6 +876,7 @@ export function useGameController() {
           }
         }
         if (cloud.kind === 'found') {
+          cloudPlayerIdRef.current = bootstrap.profileId;
           cloudStateVersionRef.current = cloud.stateVersion;
           const restored = writeCompactedSave(cloud.gameState);
           latestStateRef.current = restored;
@@ -862,14 +884,28 @@ export function useGameController() {
           setHasSave(true);
           dirtySaveRef.current = false;
         } else if (cloud.kind === 'empty') {
-          cloudStateVersionRef.current = null;
+          const freshState = writeCompactedSave(initialLoaded.state);
+          const initialSave = await playerSaveService.save(bootstrap.profileId, freshState, null);
+          if (cancelled) return;
+          if (initialSave.kind !== 'saved') {
+            cloudPlayerIdRef.current = null;
+            setSessionStatus({ kind: 'error', code: 'PLAYER_INITIAL_SAVE_FAILED' });
+            return;
+          }
+          cloudPlayerIdRef.current = bootstrap.profileId;
+          cloudStateVersionRef.current = initialSave.stateVersion;
+          latestStateRef.current = freshState;
+          setState(freshState);
+          setHasSave(true);
+          dirtySaveRef.current = false;
         } else {
           cloudPlayerIdRef.current = null;
+          setSessionStatus({ kind: 'error', code: 'PLAYER_STATE_UNAVAILABLE' });
           return;
         }
 
         cloudSaveReadyRef.current = true;
-        if (cloud.kind === 'empty') flushSaveNow(latestStateRef.current);
+        setSessionStatus({ kind: 'ready' });
         try {
           const chain = await fetchAdChainState();
           if (!cancelled) setAdChain(chain);
@@ -877,14 +913,20 @@ export function useGameController() {
           // AdsGram chain can be refreshed from the UI after session setup.
         }
       })
-      .catch(() => {
-        // Keep the local save playable when Telegram/Supabase setup is incomplete.
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        cloudPlayerIdRef.current = null;
+        cloudSaveReadyRef.current = false;
+        setSessionStatus({
+          kind: 'error',
+          code: error instanceof TelegramBootstrapError ? error.code : 'PLAYER_STATE_LOAD_FAILED',
+        });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [flushSaveNow, playerSaveService, socialPersistence]);
+  }, [initialLoaded.state, playerSaveService, sessionAttempt, socialPersistence]);
 
   // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
   useEffect(() => {
@@ -2591,6 +2633,8 @@ export function useGameController() {
     openPassModal,
     state,
     hasSave,
+    sessionStatus,
+    retrySession,
     toast,
     showToast,
     auctionVisualAlert,
