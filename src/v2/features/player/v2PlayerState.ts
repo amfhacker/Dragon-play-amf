@@ -14,6 +14,8 @@ export interface V2PlayerState {
   profile: V2PlayerProfile;
   stateVersion: number;
   updatedAt: string | null;
+  wallet: { corn: number; stars: number };
+  dailyLoginClaimed: boolean;
 }
 
 export type V2SyncStatus = 'idle' | 'loading' | 'synced' | 'conflict' | 'offline' | 'error';

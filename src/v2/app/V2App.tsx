@@ -28,6 +28,7 @@ export function V2App() {
   const { session, retry } = useV2Session();
   const { state, syncStatus, lastError, load, applyConfirmedVersion } = useV2PlayerState();
   const [operationStatus, setOperationStatus] = useState<'idle' | 'sending' | 'confirmed' | 'error'>('idle');
+  const [dailyStatus, setDailyStatus] = useState<'idle' | 'sending' | 'confirmed' | 'error'>('idle');
 
   useEffect(() => {
     if (session.status === 'verified') void load();
@@ -50,6 +51,20 @@ export function V2App() {
     } catch (error) {
       setOperationStatus('error');
       if (error instanceof V2ApiError && error.payload.code === 'STATE_VERSION_CONFLICT') await load();
+    }
+  }
+
+  async function claimDailyLogin() {
+    if (!state || state.dailyLoginClaimed || dailyStatus === 'sending') return;
+    setDailyStatus('sending');
+    try {
+      const result = await submitV2Operation('mission.daily_login.claim', {}, state.stateVersion);
+      applyConfirmedVersion(result.stateVersion);
+      await load();
+      setDailyStatus('confirmed');
+    } catch (error) {
+      setDailyStatus('error');
+      await load();
     }
   }
 
@@ -80,11 +95,11 @@ export function V2App() {
 
       <section className="v2-dashboard-grid">
         <div className="v2-panel v2-panel-wide">
-          <div className="v2-panel-heading"><div><span className="v2-eyebrow">ملخص اللاعب</span><h2>مواردك الحالية</h2></div><span className="v2-eyebrow">البيانات غير مفعّلة</span></div>
+          <div className="v2-panel-heading"><div><span className="v2-eyebrow">ملخص اللاعب</span><h2>مواردك الحالية</h2></div><span className="v2-eyebrow">محفوظة خادميًا</span></div>
           <div className="v2-wallet-grid">
             <div className="v2-wallet-card wallet-amf"><span>AMF</span><strong>—</strong><small>الرصيد الأساسي</small></div>
-            <div className="v2-wallet-card wallet-corn"><span>ذرة</span><strong>—</strong><small>موارد التطوير</small></div>
-            <div className="v2-wallet-card wallet-stars"><span>نجوم</span><strong>—</strong><small>المكافآت</small></div>
+            <div className="v2-wallet-card wallet-corn"><span>ذرة</span><strong>{state?.wallet.corn.toLocaleString('ar')}</strong><small>موارد التطوير</small></div>
+            <div className="v2-wallet-card wallet-stars"><span>نجوم</span><strong>{state?.wallet.stars.toLocaleString('ar')}</strong><small>المكافآت</small></div>
           </div>
           <div className="v2-state-footer"><span>آخر تحديث: {state?.updatedAt ? new Date(state.updatedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' }) : '—'}</span><button type="button" className="v2-text-button" onClick={() => void load()} disabled={syncStatus === 'loading'}>{syncStatus === 'loading' ? 'جارٍ التحديث' : 'تحديث الحالة'}</button></div>
         </div>
@@ -97,6 +112,12 @@ export function V2App() {
             {operationStatus === 'sending' ? 'جارٍ التأكيد...' : operationStatus === 'confirmed' ? 'تم التأكيد ✓' : operationStatus === 'error' ? 'تعذر التأكيد — أعد المحاولة' : 'إرسال نبضة آمنة'}
           </button>
           <span className="v2-operation-note">لا تعتمد العمليات التنافسية على المتصفح</span>
+          <hr />
+          <h2>مهمة الدخول اليومية</h2>
+          <p>مكافأة المهمة: ١٤٠ ذرة، تُسجّل في محفظتك بعد تأكيد الخادم.</p>
+          <button type="button" className="v2-primary-button" onClick={() => void claimDailyLogin()} disabled={!state || state.dailyLoginClaimed || dailyStatus === 'sending'}>
+            {state?.dailyLoginClaimed ? 'استلمت مكافأة اليوم' : dailyStatus === 'sending' ? 'جارٍ التحقق...' : dailyStatus === 'confirmed' ? 'تم التأكيد من الخادم ✓' : dailyStatus === 'error' ? 'تعذر الاستلام — حدّث الحالة' : 'استلام مكافأة اليوم'}
+          </button>
         </aside>
       </section>
 
