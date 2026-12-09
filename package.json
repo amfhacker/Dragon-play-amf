@@ -1,13 +1,16 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0-alpha.1",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
+    "dev:v2": "vite --config vite.v2.config.ts --host 0.0.0.0",
+    "preview:v2": "vite preview --config vite.v2.config.ts --host 0.0.0.0",
     "start": "node server.ts",
     "test": "tsx --test tests/*.test.ts",
     "build": "vite build",
+    "build:v2": "vite build --config vite.v2.config.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
