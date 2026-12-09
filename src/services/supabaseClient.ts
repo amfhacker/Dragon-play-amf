@@ -6,7 +6,12 @@ let browserClient: SupabaseClient | null | undefined;
 export function getSupabaseBrowserClient(): SupabaseClient | null {
   if (browserClient !== undefined) return browserClient;
 
-  const config = readSupabaseBrowserConfig(import.meta.env as Record<string, string | undefined>);
+  // Keep the client compatible with both Vite's ImportMetaEnv and the
+  // standalone TypeScript checks used by the V2 foundation.
+  const env = (import.meta as ImportMeta & {
+    env?: Record<string, string | undefined>;
+  }).env ?? {};
+  const config = readSupabaseBrowserConfig(env);
   browserClient = config
     ? createClient(config.url, config.publishableKey, {
         auth: {

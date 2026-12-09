@@ -1,5 +1,6 @@
 import type { ApiErrorPayload } from '../../types/api';
-import { createRequestId } from '../../../services/requestId';
+import { createRequestId } from '../../services/requestId';
+import { getSupabaseBrowserClient } from '../../services/supabaseClient';
 
 export class V2ApiError extends Error {
   constructor(public readonly payload: ApiErrorPayload, public readonly status: number) {
@@ -13,6 +14,12 @@ export async function v2Request<T>(path: string, init: RequestInit = {}): Promis
   headers.set('content-type', 'application/json');
   headers.set('x-v2-client', '2.0.0-alpha.1');
   headers.set('x-request-id', createRequestId('v2'));
+
+  const supabase = getSupabaseBrowserClient();
+  const session = await supabase?.auth.getSession();
+  const accessToken = session?.data.session?.access_token;
+  if (accessToken) headers.set('authorization', `Bearer ${accessToken}`);
+
   const response = await fetch(path, { ...init, headers });
   const payload = await response.json().catch(() => ({ ok: false, code: 'INVALID_RESPONSE' }));
   if (!response.ok || payload.ok === false) {
