@@ -808,7 +808,7 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     : 'bg-slate-900 border-slate-700 hover:border-amber-400 cursor-pointer'
                 }`}
               >
-                <div className="text-amber-400 font-mono-num font-black text-sm">+320 🍖 · +2 💎 · +15 🏅</div>
+                <div className="text-amber-400 font-mono-num font-black text-sm">+320 🍖 · +15 🏅</div>
                 <div className="text-[11px] text-slate-300 mt-0.5">
                   {invitesCapReached ? 'اكتمل الحد اليومي' : 'صديق باشتراك مميز'}
                 </div>

@@ -22,7 +22,7 @@ import {
 } from '../../data/gameData';
 import { ECONOMY_LIMITS, getArenaEntryCost, resolveEventModifiers } from '../../utils/economyEngine';
 import { triggerTelegramHaptic } from '../../utils/telegram';
-import { CornIcon, DragonIllustration, GoldIcon, StarIcon } from '../art/DuckArt';
+import { CornIcon, DragonIllustration, StarIcon } from '../art/DuckArt';
 import { ColosseumBackdrop } from '../art/SceneBackdrops';
 import { ArenaVfxCanvas, ArenaVfxHandle } from '../art/ArenaVfxCanvas';
 import { soundFX } from '../../utils/sound';
@@ -39,7 +39,6 @@ interface ArenaTabProps {
     rewardStars: number,
     leaguePts: number,
     xp: number,
-    AMF: number,
     rewardMedals?: number
   ) => void;
   onRaceResult: (place: number, rewardCorn: number, rewardStars: number, leaguePts: number, xp: number) => void;
@@ -277,7 +276,7 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
             won: true,
             text: `انتصار ساحق على ${rival.name}! +${finalCorn.toLocaleString()} طاقة و +${finalStars} ★ و +${finalMedals} 🏅`,
           });
-          onBattleResult(true, rival.rewardCorn, rival.rewardStars, rival.leaguePts, 65, 2, rival.medalReward);
+          onBattleResult(true, rival.rewardCorn, rival.rewardStars, rival.leaguePts, 65, rival.medalReward);
         } else {
           soundFX.playDefeat();
           triggerTelegramHaptic('error');
@@ -285,7 +284,7 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
             won: false,
             text: `خسرت النزال أمام ${rival.name}! جرّب توقيت الصدّ المضاد (+25 طاقة مواساة).`,
           });
-          onBattleResult(false, 25, 0, 5, 20, 0);
+          onBattleResult(false, 25, 0, 5, 20);
         }
         setDuelPhase('RESULT');
         return;
@@ -1195,10 +1194,11 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
                       {tier.dailyCorn.toLocaleString()} <CornIcon className="w-3 h-3" />
                     </div>
                     <div className="text-indigo-300 flex items-center gap-1 justify-end">
-                      {tier.dailyStars > 0 && (
-                        <>+{tier.dailyStars} <StarIcon className="w-3 h-3" /> · </>
+                      {tier.dailyStars > 0 ? (
+                        <>+{tier.dailyStars} <StarIcon className="w-3 h-3" /></>
+                      ) : (
+                        '—'
                       )}
-                      +{tier.dailyAMF} <GoldIcon className="w-3 h-3" />
                     </div>
                   </div>
                 </div>

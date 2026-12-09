@@ -163,15 +163,11 @@ export function toRallyDragon(duck: Duck, phalanxLv: number): AllianceRallyDrago
 export function formatEarnedSummary(parts: {
   corn?: number;
   stars?: number;
-  AMF?: number;
   coins?: number;
-  dmd?: number;
 }): string {
   const tokens: string[] = [];
   if (parts.corn && parts.corn > 0) tokens.push(`+${parts.corn.toLocaleString()}⚡`);
   if (parts.coins && parts.coins > 0) tokens.push(`+${parts.coins.toLocaleString()}🪙`);
   if (parts.stars && parts.stars > 0) tokens.push(`+${parts.stars.toLocaleString()}★`);
-  if (parts.AMF && parts.AMF > 0) tokens.push(`+${parts.AMF.toLocaleString()}💎`);
-  if (parts.dmd && parts.dmd > 0) tokens.push(`+${parts.dmd.toFixed(2)} AMF`);
   return tokens.join(' · ');
 }

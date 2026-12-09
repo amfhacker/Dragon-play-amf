@@ -538,7 +538,7 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num">
+            <div className="grid grid-cols-2 gap-1.5 text-center font-mono-num">
               <div className="rounded-xl bg-slate-950/80 border border-slate-800 py-1.5">
                 <div className="text-[9.5px] text-slate-400">طعام تنين</div>
                 <div className="text-xs font-black text-emerald-300">
@@ -549,12 +549,6 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
                 <div className="text-[9.5px] text-slate-400">عملة السرب</div>
                 <div className="text-xs font-black text-amber-300">
                   {dividendBreakdown.pool.allianceCoins.toLocaleString()}🪙
-                </div>
-              </div>
-              <div className="rounded-xl bg-slate-950/80 border border-slate-800 py-1.5">
-                <div className="text-[9.5px] text-slate-400">ذهب</div>
-                <div className="text-xs font-black text-sky-300">
-                  {dividendBreakdown.pool.AMF}💎
                 </div>
               </div>
             </div>
@@ -571,8 +565,7 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
                 </div>
                 <div className="text-[10px] text-emerald-300 font-bold">
                   حصتك: +{dividendBreakdown.playerShare.cornShare.toLocaleString()}🍖 · +
-                  {dividendBreakdown.playerShare.coinsShare}🪙 · +
-                  {dividendBreakdown.playerShare.amfShare}💎
+                  {dividendBreakdown.playerShare.coinsShare}🪙
                 </div>
               </div>
 

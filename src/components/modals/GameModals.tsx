@@ -23,18 +23,13 @@ import {
   formatTimer,
 } from '../../data/gameData';
 import {
-  CornIcon,
   GodIllustration,
-  GoldIcon,
   ItemIcon,
   StarIcon,
 } from '../art/DuckArt';
 import { soundFX } from '../../utils/sound';
 import {
-  ECONOMY_LIMITS,
-  getBarterEnergyForAMFCost,
   getDailyBurnRatio,
-  getPlayerTier,
 } from '../../utils/economyEngine';
 import { SectionCard } from '../ui/SectionCard';
 
@@ -58,7 +53,6 @@ interface GameModalsProps {
   onUnlockBattlePassPremium: () => void;
   onClaimBattlePassReward: (level: number, track: 'FREE' | 'PREMIUM') => void;
   onToggleWalletConnect: () => void;
-  onSwapWallet: (direction: 'CORN_TO_STARS' | 'CORN_TO_GOLD') => void;
   onToggleMute: () => void;
   onToggleHaptics: () => void;
   onToggleDragonMotion?: () => void;
@@ -82,7 +76,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onUnlockBattlePassPremium,
   onClaimBattlePassReward,
   onToggleWalletConnect,
-  onSwapWallet,
   onToggleMute,
   onToggleHaptics,
   onBackToTitle,
@@ -93,7 +86,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onSendTestNotification,
 }) => {
   const [passTab, setPassTab] = useState<'SEASON' | 'DAILY'>(passInitialTab);
-  const [walletTab, setWalletTab] = useState<'AMF' | 'GOLD'>('AMF');
 
   useEffect(() => {
     if (modal === 'PASS') {
@@ -103,9 +95,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
   if (!modal || modal === 'RANKINGS') return null;
 
-  const playerTier = getPlayerTier(state);
-  const walletGoldCost = getBarterEnergyForAMFCost(playerTier);
-  const barterAMFUsed = state.treasury.barterAMFToday ?? 0;
   const dailyBurnRatio = getDailyBurnRatio(state.treasury);
   const nowTs = Date.now();
   const currentPassLevel = Math.min(ACTIVE_SEASON.passLevels, Math.floor(state.battlePass.xp / 100) + 1);
@@ -434,7 +423,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 <div className="rounded-2xl bg-slate-900 border border-slate-800 p-3 text-center">
                   <ItemIcon item={dayReward.secondaryItem} className="w-12 h-12 mx-auto" />
                   <div className="text-xs font-bold text-white mt-1">
-                    {dayReward.reward.corn ?? 0} طعام تنين · {dayReward.reward.AMF ?? 0}💎
+                    {dayReward.reward.corn ?? 0} طعام تنين
                   </div>
                   <div className="text-[10px] text-slate-400">{dayReward.secondaryLabelAr}</div>
                 </div>
@@ -471,34 +460,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
-          <h3 className="text-center text-lg font-black text-white">صندوق AMF والمحفظة</h3>
+          <h3 className="text-center text-lg font-black text-white">محفظة AMF</h3>
 
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900 border border-slate-800">
-            {(['AMF', 'GOLD'] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => {
-                  soundFX.playTabSwitch();
-                  setWalletTab(t);
-                }}
-                className={`min-h-[40px] py-1.5 rounded-lg font-display text-xs font-black cursor-pointer ${
-                  walletTab === t ? 'bg-slate-800 text-amber-300' : 'text-slate-300'
-                }`}
-              >
-                {t === 'AMF' ? 'رصيد AMF' : 'ذهب التنانين'}
-              </button>
-            ))}
-          </div>
-
-          <div className="text-center py-2">
-            <div className="font-mono-num text-3xl font-black text-white">
-              {walletTab === 'AMF' ? state.AMF.toFixed(2) : state.AMF.toLocaleString()}
-            </div>
-            <div className="text-xs text-slate-400 mt-1 font-mono-num">
-              {walletTab === 'AMF'
-                ? `خزانة التبديل: ${state.customizedVault?.length ?? 0} تنين ★10`
-                : 'ذهب التنانين للبركات ومواهب السرب'}
-            </div>
+          <div className="text-center py-3 rounded-2xl bg-slate-900 border border-slate-800">
+            <div className="font-mono-num text-3xl font-black text-white">{state.AMF.toFixed(2)} AMF</div>
+            <div className="text-xs text-slate-400 mt-1">يُكتسب عبر تخصيص التنانين</div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-center font-mono-num">
@@ -557,37 +523,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </span>
           </button>
 
-          <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-400">
-              <span>مقايضة طعام التنين (الرتبة {playerTier}):</span>
-              <span className="font-mono-num text-[11px] text-amber-300">النجوم للشحن والأحداث</span>
-            </div>
 
-            <button
-              disabled={barterAMFUsed >= ECONOMY_LIMITS.MAX_DAILY_BARTER_GOLD || state.corn < walletGoldCost}
-              onClick={() => {
-                soundFX.playClaim();
-                onSwapWallet('CORN_TO_GOLD');
-              }}
-              className={`w-full min-h-[44px] py-2.5 px-3 rounded-xl flex items-center justify-between text-xs font-bold border ${
-                barterAMFUsed < ECONOMY_LIMITS.MAX_DAILY_BARTER_GOLD && state.corn >= walletGoldCost
-                  ? 'bg-slate-900 border-slate-700 hover:border-amber-400 text-white cursor-pointer'
-                  : 'bg-slate-900/50 border-slate-800 text-slate-500 cursor-not-allowed'
-              }`}
-            >
-              <span className="flex items-center gap-1.5 font-mono-num">
-                <CornIcon className="w-4 h-4" /> {walletGoldCost.toLocaleString()} طعام تنين
-              </span>
-              <span className="flex items-center gap-1.5 text-amber-400 font-mono-num">
-                <span>
-                  {barterAMFUsed >= ECONOMY_LIMITS.MAX_DAILY_BARTER_GOLD
-                    ? 'اكتمل'
-                    : `← 12 ذهب (${barterAMFUsed}/${ECONOMY_LIMITS.MAX_DAILY_BARTER_GOLD})`}
-                </span>
-                <GoldIcon className="w-4 h-4" />
-              </span>
-            </button>
-          </div>
         </div>
       )}
 

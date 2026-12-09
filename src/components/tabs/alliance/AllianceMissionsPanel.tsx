@@ -647,7 +647,6 @@ export const AllianceMissionsPanel: React.FC<AllianceMissionsPanelProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="text-[9.5px] font-mono-num font-bold text-emerald-300">
                           +{goal.rewardCorn}⚡ · +{goal.rewardCoins}🪙 · +{goal.rewardStars}★
-                          {goal.rewardAMF > 0 ? ` · +${goal.rewardAMF}💎` : ''}
                         </div>
 
                         {claimed ? (

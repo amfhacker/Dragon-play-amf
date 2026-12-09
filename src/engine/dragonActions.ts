@@ -1031,17 +1031,17 @@ export function reduceDragonAction(
       const baseCooldownMs = 5 * 60 * 1000;
       const cooldownMs = Math.min(baseCooldownMs * Math.pow(2, opensCount), 24 * 3600 * 1000);
       const energyGain = 450 * (opensCount + 1);
-      const amfGain = 2 * (opensCount + 1);
+      const medalGain = 2 * (opensCount + 1);
 
       const energyGrant = withEarnedEnergy(prev, energyGain);
       const nextState: GameState = {
         ...prev,
         corn: energyGrant.corn,
-        AMF: prev.AMF + amfGain,
         treasury: energyGrant.treasury,
         eggQueue: [...prev.eggQueue, opensCount >= 3 ? 'egg_3' : 'egg_2'],
         stats: {
           ...prev.stats,
+          medals: prev.stats.medals + medalGain,
           extraChestReadyAt: nowTs + cooldownMs,
           extraChestOpensCount: opensCount + 1,
         },
@@ -1053,11 +1053,11 @@ export function reduceDragonAction(
           ok: true,
           stateChanged: true,
           actualCornDelta: cornDelta,
-          actualAMFDelta: amfGain,
+          actualStarsDelta: 0,
           sound: 'chestOpen',
           haptic: 'success',
           extraChestReadyAt: nextState.stats.extraChestReadyAt,
-          message: `تم فتح صندوق الإمداد (+${cornDelta} طعام تنين، +${amfGain}💎، وبيضة مميزة)!`,
+          message: `تم فتح صندوق الإمداد (+${cornDelta} طعام تنين، +${medalGain} 🏅، وبيضة مميزة)!`,
         },
       };
     }

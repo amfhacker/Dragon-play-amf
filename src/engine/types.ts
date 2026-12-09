@@ -153,7 +153,6 @@ export type CentralGameAction =
       rewardStars: number;
       leaguePts: number;
       xp: number;
-      AMF: number;
       rewardMedals?: number;
     }
   | {
@@ -178,7 +177,10 @@ export type CentralGameAction =
       speedupTier?: BreedingSpeedupTier | null;
     }
   | { type: 'SELL_OWN_DRAGON'; duckId: string; cornPrice: number }
-  | { type: 'BARTER_TRADE'; tradeType: 'CORN_TO_STARS' | 'STARS_TO_CORN' | 'CORN_TO_GOLD' }
+  | {
+      type: 'BARTER_TRADE';
+      tradeType: 'STARS_TO_CORN' | 'CORN_TO_MEDALS';
+    }
   | { type: 'BUY_TRADER_DEAL' }
   | { type: 'CLAIM_DAILY_TASK'; taskId: string }
   | { type: 'CLAIM_DAILY_LEVEL_REWARD'; rewardId: number; cornReward: number; eggsReward: number }

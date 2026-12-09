@@ -29,6 +29,10 @@ function clampBalancesNonNegative(state: GameState): GameState {
   };
 }
 
+export function mayGrantAMFFromAction(action: CentralGameAction): boolean {
+  return action.type === 'UPGRADE_STAR_CUSTOMIZATION';
+}
+
 /**
  * Central Single-Pipeline Client Game Coordinator:
  * Every gameplay mutation passes through here so daily resets, guards, soft caps,
@@ -54,10 +58,19 @@ export function evaluateCentralAction(
     };
   }
 
-  return {
-    nextState: clampBalancesNonNegative(outcome.nextState),
-    receipt: outcome.receipt,
-  };
+  const normalized = clampBalancesNonNegative(outcome.nextState);
+  const mayGrantAMF = mayGrantAMFFromAction(action);
+  const safeState =
+    !mayGrantAMF && normalized.AMF > syncedPrev.AMF
+      ? { ...normalized, AMF: syncedPrev.AMF }
+      : normalized;
+  const actualAMFDelta = Math.round((safeState.AMF - syncedPrev.AMF) * 100) / 100;
+  const receipt = { ...outcome.receipt };
+  if (receipt.actualAMFDelta !== undefined || actualAMFDelta !== 0) {
+    receipt.actualAMFDelta = actualAMFDelta;
+  }
+
+  return { nextState: safeState, receipt };
 }
 
 export type { CentralActionReceipt, CentralActionOutcome, CentralGameAction } from './types';

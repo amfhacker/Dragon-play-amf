@@ -446,12 +446,6 @@ export function App() {
             onBuyMarketGod={(godId) => handleActivateGod(godId, 'stars')}
             onBuyStorePackage={handleBuyStorePackage}
             onWatchRewardedAd={handleWatchRewardedAd}
-            adChain={adChain}
-            adChainLoading={adChainLoading}
-            adChainBusyIndex={adChainBusyIndex}
-            onWatchAdChainSlot={handleWatchAdChainSlot}
-            onClaimAdChainSlot={handleClaimAdChainSlot}
-            onRefreshAdChain={handleRefreshAdChain}
             onBarterTrade={handleBarterTrade}
             onToggleFollowAuction={handleToggleFollowAuction}
             localNotifPermission={localNotifPermission}
@@ -472,7 +466,7 @@ export function App() {
         {[
           { id: 'MARKET' as MainTab, label: 'المتجر', icon: TrendingUp, badge: 0 },
           { id: 'EGGS' as MainTab, label: 'البيض', icon: Egg, badge: state.eggQueue.length },
-          { id: 'DUCKS' as MainTab, label: 'التنانين', icon: Crown, badge: 0 },
+          { id: 'DUCKS' as MainTab, label: 'تنانين', icon: Crown, badge: 0 },
           { id: 'ARENA' as MainTab, label: 'الحلبة', icon: Swords, badge: state.league.dailyClaimed ? 0 : 1 },
           {
             id: 'GODS' as MainTab,
@@ -483,7 +477,7 @@ export function App() {
               (state.pack.notifications ?? []).filter((n) => !n.read).length +
               (state.pack.activeRally?.status === 'READY' ? 1 : 0),
           },
-          { id: 'TASKS' as MainTab, label: 'المهام', icon: CheckSquare, badge: claimableDailyCount },
+          { id: 'TASKS' as MainTab, label: 'النشاط', icon: CheckSquare, badge: claimableDailyCount },
         ].map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -528,7 +522,6 @@ export function App() {
         onUnlockBattlePassPremium={handleUnlockBattlePassPremium}
         onClaimBattlePassReward={handleClaimBattlePassReward}
         onToggleWalletConnect={handleToggleWalletConnect}
-        onSwapWallet={handleBarterTrade}
         onToggleMute={handleToggleMute}
         onToggleHaptics={handleToggleHaptics}
         onToggleDragonMotion={handleToggleDragonMotion}

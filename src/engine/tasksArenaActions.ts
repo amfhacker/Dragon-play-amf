@@ -23,7 +23,7 @@ import {
 import {
   ECONOMY_LIMITS,
   getDragonMarketPrice,
-  getBarterEnergyForAMFCost,
+  getBarterEnergyForMedalsCost,
   getBarterEnergyForStarsCost,
   getBarterStarsToEnergyPayout,
   getFirstUnlockedDragonIndex,
@@ -132,8 +132,6 @@ export function reduceTasksArenaAction(
         action.won && starEventActive && action.rewardStars > 0
           ? Math.max(1, Math.round(action.rewardStars * eventStarMult * capRatio))
           : 0;
-      const finalGold =
-        action.AMF > 0 ? Math.max(1, Math.round(action.AMF * pharaohMult * capRatio)) : 0;
       const finalMedals =
         action.won && (action.rewardMedals ?? 0) > 0
           ? Math.max(1, Math.round((action.rewardMedals ?? 0) * capRatio))
@@ -148,7 +146,6 @@ export function reduceTasksArenaAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + finalStars,
-        AMF: prev.AMF + finalGold,
         battlePass: { ...prev.battlePass, xp: prev.battlePass.xp + finalXp },
         treasury: {
           ...nextTreasury,
@@ -179,7 +176,6 @@ export function reduceTasksArenaAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: finalStars,
-          actualAMFDelta: finalGold,
         },
       };
     }
@@ -252,14 +248,12 @@ export function reduceTasksArenaAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + meta.dailyStars,
-        AMF: prev.AMF + meta.dailyAMF,
         treasury: nextTreasury,
         league: { ...prev.league, dailyClaimed: true },
       };
       const summary = formatEarnedSummary({
         corn: nextState.corn - prev.corn,
         stars: meta.dailyStars,
-        AMF: meta.dailyAMF,
       });
       return {
         nextState,
@@ -268,7 +262,6 @@ export function reduceTasksArenaAction(
           stateChanged: true,
           actualCornDelta: nextState.corn - prev.corn,
           actualStarsDelta: meta.dailyStars,
-          actualAMFDelta: meta.dailyAMF,
           sound: 'claim',
           haptic: 'success',
           message: `تم استلام مكافأة ${meta.nameAr}! (${summary})`,
@@ -581,11 +574,7 @@ export function reduceTasksArenaAction(
     case 'BARTER_TRADE': {
       const tier = getPlayerTier(prev);
       const energyPayout = getBarterStarsToEnergyPayout(tier);
-      const amfEnergyCost = getBarterEnergyForAMFCost(tier);
-
-      if (action.tradeType === 'CORN_TO_STARS') {
-        return reject(prev, 'النجوم عملة صعبة من الشحن والأحداث فقط ولا تُشترى بطعام التنين.');
-      }
+      const medalEnergyCost = getBarterEnergyForMedalsCost(tier);
 
       if (action.tradeType === 'STARS_TO_CORN') {
         if (prev.stars < 10) return reject(prev, 'الرصيد غير كافٍ لإتمام المقايضة.');
@@ -611,16 +600,16 @@ export function reduceTasksArenaAction(
       }
 
       if ((prev.treasury.barterAMFToday ?? 0) >= ECONOMY_LIMITS.MAX_DAILY_BARTER_GOLD) {
-        return reject(prev, 'اكتمل الحد اليومي لمقايضة الذهب!');
+        return reject(prev, 'اكتمل حد المقايضة اليومي!');
       }
-      if (prev.corn < amfEnergyCost) {
-        return reject(prev, `تحتاج ${amfEnergyCost.toLocaleString()} طعام تنين!`);
+      if (prev.corn < medalEnergyCost) {
+        return reject(prev, `تحتاج ${medalEnergyCost.toLocaleString()} طعام تنين!`);
       }
-      const nextTreasury = withBurnedEnergy(prev.treasury, amfEnergyCost);
+      const nextTreasury = withBurnedEnergy(prev.treasury, medalEnergyCost);
       const nextState: GameState = {
         ...prev,
-        corn: prev.corn - amfEnergyCost,
-        AMF: prev.AMF + 12,
+        corn: prev.corn - medalEnergyCost,
+        stats: { ...prev.stats, medals: prev.stats.medals + 15 },
         treasury: { ...nextTreasury, barterAMFToday: (nextTreasury.barterAMFToday ?? 0) + 1 },
       };
       return {
@@ -628,10 +617,9 @@ export function reduceTasksArenaAction(
         receipt: {
           ok: true,
           stateChanged: true,
-          actualCornDelta: -amfEnergyCost,
-          actualAMFDelta: 12,
+          actualCornDelta: -medalEnergyCost,
           sound: 'claim',
-          message: `تمت المقايضة: +12 ذهب 💎 مقابل ${amfEnergyCost.toLocaleString()} طاقة!`,
+          message: `تمت المقايضة: +15 🏅 مقابل ${medalEnergyCost.toLocaleString()} طعام!`,
         },
       };
     }
@@ -695,14 +683,13 @@ export function reduceTasksArenaAction(
       if (prev.claimedDailyLevelRewards.includes(action.rewardId)) return reject(prev);
       const completedTasksCount = prev.dailyTasks.filter((t) => t.claimed).length;
       const curTier = getPlayerTier(prev);
-      const unlocked =
-        action.rewardId === 1 ? completedTasksCount >= 2 : prev.AMF >= 0.5 || curTier >= 3;
+      const unlocked = action.rewardId === 1 ? completedTasksCount >= 2 : curTier >= 3;
       if (!unlocked) {
         return reject(
           prev,
           action.rewardId === 1
             ? 'أكمل واستلم مهمتين يوميتين أولاً لفتح هذه الجائزة!'
-            : 'اجمع 0.50 AMF أو بلُغ الرتبة 3 لفتح هذه الجائزة!'
+            : 'بلُغ الرتبة 3 لفتح هذه الجائزة!'
         );
       }
       const energyGrant = withEarnedEnergy(prev, action.cornReward);
@@ -757,7 +744,6 @@ export function reduceTasksArenaAction(
           message: `تم استلام ${dayConfig.titleAr} (${formatEarnedSummary({
             corn: cornDelta,
             stars: starsDelta,
-            AMF: nextState.AMF - prev.AMF,
           }) || 'مكتمل'})!`,
         },
       };
@@ -858,7 +844,6 @@ export function reduceTasksArenaAction(
         nextState = {
           ...prev,
           stars: meta.premiumType === 'stars' ? prev.stars + meta.premiumAmount : prev.stars,
-          AMF: meta.premiumType === 'AMF' ? prev.AMF + meta.premiumAmount : prev.AMF,
           treasury:
             meta.premiumType === 'stars'
               ? withEarnedStars(prev.treasury, meta.premiumAmount)
@@ -1051,13 +1036,11 @@ export function reduceTasksArenaAction(
         );
       }
       const rawCorn = action.premium ? 320 : 120;
-      const amfBonus = action.premium ? 2 : 0;
       const medalsBonus = action.premium ? 15 : 5;
       const energyGrant = withEarnedEnergy(prev, rawCorn);
       const nextState: GameState = {
         ...prev,
         corn: energyGrant.corn,
-        AMF: prev.AMF + amfBonus,
         stats: { ...prev.stats, medals: prev.stats.medals + medalsBonus },
         treasury: { ...energyGrant.treasury, invitesClaimedToday: usedInvites + 1 },
       };
@@ -1068,10 +1051,9 @@ export function reduceTasksArenaAction(
           ok: true,
           stateChanged: true,
           actualCornDelta: cornDelta,
-          actualAMFDelta: amfBonus,
           sound: 'claim',
           message: action.premium
-            ? `+${cornDelta} طعام تنين و +${amfBonus} 💎 و +${medalsBonus} 🏅!`
+            ? `+${cornDelta} طعام تنين و +${medalsBonus} 🏅!`
             : `+${cornDelta} طعام تنين و +${medalsBonus} 🏅 من دعوة صديق!`,
         },
       };
@@ -1184,7 +1166,6 @@ export function reduceTasksArenaAction(
       const bundle: RewardBundle = {
         corn: seg.reward.corn ? seg.reward.corn * mult : undefined,
         stars: seg.reward.stars ? seg.reward.stars * mult : undefined,
-        AMF: seg.reward.AMF ? seg.reward.AMF * mult : undefined,
         medals: seg.reward.medals ? seg.reward.medals * mult : undefined,
         eggs: seg.reward.eggs
           ? Array.from({ length: action.mega ? 3 : 1 }, () => seg.reward.eggs!).flat()

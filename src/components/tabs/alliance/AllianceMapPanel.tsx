@@ -508,7 +508,6 @@ export const AllianceMapPanel: React.FC<AllianceMapPanelProps> = ({
 
         <div className="rounded-xl bg-slate-900/80 border border-slate-800 px-2.5 py-2 text-[10px] font-mono-num text-emerald-300 font-bold">
           غنائم النصر (×{selectedPrep.lootMult}): +{Math.round(selectedTarget.rewards.vaultCorn * selectedPrep.lootMult).toLocaleString()}⚡ خزينة · +{Math.round(selectedTarget.rewards.techPts * selectedPrep.lootMult).toLocaleString()} بحث · +{Math.round(selectedTarget.rewards.coins * selectedPrep.lootMult).toLocaleString()}🪙 · +{selectedTarget.rewards.stars}★
-          {selectedTarget.rewards.AMF > 0 ? ` · +${selectedTarget.rewards.AMF}💎` : ''}
         </div>
 
         <button

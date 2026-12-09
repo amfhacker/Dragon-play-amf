@@ -758,7 +758,6 @@ export const EggsTab: React.FC<EggsTabProps> = ({
                       <span className="font-mono-num bg-slate-950/20 px-1 rounded text-[9.5px] font-black">
                         +{inspectedSellReward.corn}⚡
                         {inspectedSellReward.stars > 0 ? ` +${inspectedSellReward.stars}★` : ''}
-                        {inspectedSellReward.AMF > 0 ? ` +${inspectedSellReward.AMF}💎` : ''}
                       </span>
                     </button>
                   )}

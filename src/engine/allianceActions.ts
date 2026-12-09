@@ -907,7 +907,6 @@ export function reduceAllianceAction(
       const techGain = won ? Math.round(target.rewards.techPts * lootBonus) : 120;
       const playerCoins = won ? Math.round(target.rewards.coins * lootBonus) : 65;
       const playerStars = won ? target.rewards.stars : 0;
-      const playerGold = won ? target.rewards.AMF : 0;
       const poolCornGain = won ? Math.round(target.rewards.poolCorn * lootBonus * dividendBonusMult) : 150;
       const poolCoinsGain = won ? Math.round(target.rewards.poolCoins * lootBonus * dividendBonusMult) : 40;
       const poolStarsGain = won ? Math.round(target.rewards.poolStars * dividendBonusMult) : 0;
@@ -961,7 +960,7 @@ export function reduceAllianceAction(
           corn: curPool.corn + poolCornGain,
           allianceCoins: curPool.allianceCoins + poolCoinsGain,
           stars: curPool.stars + poolStarsGain,
-          AMF: curPool.AMF + (won ? 1 : 0),
+          AMF: curPool.AMF,
         },
         notifications: nextNotifications,
         ledger: {
@@ -985,7 +984,6 @@ export function reduceAllianceAction(
       const nextState: GameState = {
         ...prev,
         stars: prev.stars + playerStars,
-        AMF: prev.AMF + playerGold,
         eggQueue: won && target.rewards.egg ? [...prev.eggQueue, target.rewards.egg] : prev.eggQueue,
         breedingEggs:
           won && target.rewards.breedingEggs
@@ -1000,7 +998,6 @@ export function reduceAllianceAction(
           ok: true,
           stateChanged: true,
           actualStarsDelta: playerStars,
-          actualAMFDelta: playerGold,
           sound: won ? 'victory' : 'error',
           haptic: won ? 'success' : 'warning',
           message: won
@@ -1134,7 +1131,7 @@ export function reduceAllianceAction(
           corn: 2400,
           allianceCoins: 450,
           stars: 0,
-          AMF: 2,
+          AMF: 0,
           cycleNumber: nextCycle,
         },
         ledger: {
@@ -1144,7 +1141,7 @@ export function reduceAllianceAction(
         logs: appendAllianceLog(prev.pack.logs, {
           type: 'DIVIDEND',
           actor: prev.username,
-          message: `وزّع أرباح الدورة #${curPool.cycleNumber}: حصتك ${myShare.sharePct}% (+${myShare.cornShare.toLocaleString()}⚡ · +${myShare.coinsShare}🪙 · +${myShare.starsShare}★ · +${myShare.amfShare}💎).`,
+          message: `وزّع أرباح الدورة #${curPool.cycleNumber}: حصتك ${myShare.sharePct}% (+${myShare.cornShare.toLocaleString()}⚡ · +${myShare.coinsShare}🪙 · +${myShare.starsShare}★).`,
         }),
         messages: [
           ...prev.pack.messages,
@@ -1165,7 +1162,6 @@ export function reduceAllianceAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + myShare.starsShare,
-        AMF: prev.AMF + myShare.amfShare,
         treasury: nextTreasury,
         pack: nextPack,
       };
@@ -1177,10 +1173,9 @@ export function reduceAllianceAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: myShare.starsShare,
-          actualAMFDelta: myShare.amfShare,
           sound: 'chestOpen',
           haptic: 'success',
-          message: `💰 استلمت حصتك (${myShare.sharePct}%): +${cornDelta.toLocaleString()}⚡ +${myShare.coinsShare}🪙 +${myShare.starsShare}★ +${myShare.amfShare}💎!`,
+          message: `💰 استلمت حصتك (${myShare.sharePct}%): +${cornDelta.toLocaleString()}⚡ +${myShare.coinsShare}🪙 +${myShare.starsShare}★!`,
         },
       };
     }
@@ -1461,7 +1456,6 @@ export function reduceAllianceAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + goal.rewardStars,
-        AMF: prev.AMF + goal.rewardAMF,
         eggQueue: goal.rewardEgg ? [...prev.eggQueue, goal.rewardEgg] : prev.eggQueue,
         breedingEggs: (prev.breedingEggs ?? 0) + (goal.rewardBreedingEggs ?? 0),
         treasury: nextTreasury,
@@ -1475,7 +1469,6 @@ export function reduceAllianceAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: goal.rewardStars,
-          actualAMFDelta: goal.rewardAMF,
           sound: 'chestOpen',
           haptic: 'success',
           message: `🏆 أُنجزت المهمة التعاونية "${goal.titleAr}": +${cornDelta}⚡ +${goal.rewardCoins}🪙!`,
@@ -1799,7 +1792,6 @@ export function reduceAllianceAction(
         ...prev,
         corn: energyGrant.corn,
         stars: prev.stars + chest.stars,
-        AMF: prev.AMF + chest.AMF,
         treasury: withEarnedStars(energyGrant.treasury, chest.stars),
         pack: nextPack,
       };
@@ -1811,7 +1803,6 @@ export function reduceAllianceAction(
           stateChanged: true,
           actualCornDelta: cornDelta,
           actualStarsDelta: chest.stars,
-          actualAMFDelta: chest.AMF,
           sound: 'chestOpen',
           haptic: 'success',
           message: `تم فتح ${chest.titleAr}: +${cornDelta}⚡ +${chest.allianceCoins}🪙 +${chest.stars}★!`,
@@ -1919,7 +1910,7 @@ export function reduceAllianceAction(
           pack: nextPack,
         };
       } else {
-        nextState = { ...prev, AMF: prev.AMF + 5, pack: nextPack };
+        nextState = { ...prev, stats: { ...prev.stats, keys: prev.stats.keys + 2 }, pack: nextPack };
       }
 
       return {

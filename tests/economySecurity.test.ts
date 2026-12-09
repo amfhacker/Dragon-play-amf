@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialGameState } from '../src/data/gameData.ts';
 import { reduceTasksArenaAction } from '../src/engine/tasksArenaActions.ts';
-import { getDragonMarketPrice, getPlayerTier } from '../src/utils/economyEngine.ts';
+import { evaluateCentralAction, mayGrantAMFFromAction } from '../src/engine/gameCoordinator.ts';
+import { ACHIEVEMENTS_REGISTRY } from '../src/data/gameData.ts';
+import { getBarterEnergyForMedalsCost, getDragonMarketPrice, getEggSellReward, getPlayerTier } from '../src/utils/economyEngine.ts';
 
 test('يمنع استلام مكافأة الإعلان نفسها مرتين داخل حالة اللاعب', () => {
   const state = createInitialGameState();
@@ -38,4 +40,63 @@ test('يرفض سعر بيع التنين المزور ولا يغير الحا�
 
   const validPrice = getDragonMarketPrice(secondDragon, getPlayerTier(stateWithTwo));
   assert.ok(validPrice > 0);
+});
+
+
+test('تخصيص التنين هو المسار الوحيد المسموح له بزيادة AMF', () => {
+  assert.equal(mayGrantAMFFromAction({ type: 'UPGRADE_STAR_CUSTOMIZATION', duckId: 'dragon_solar_1' }), true);
+  assert.equal(mayGrantAMFFromAction({ type: 'CLAIM_ACHIEVEMENT', id: 'ach_star_10' }), false);
+  assert.equal(mayGrantAMFFromAction({ type: 'CLAIM_EXTRA_CHEST' }), false);
+  assert.equal(mayGrantAMFFromAction({ type: 'CLAIM_DAILY_LEAGUE' }), false);
+});
+
+test('تخصيص التنين يزيد AMF بينما صندوق الإمداد يمنح أوسمة فقط', () => {
+  const ctx = { nowTs: Date.now(), blitzSecLeft: 0, effectiveCurrentUid: 'test-player' };
+  const base = createInitialGameState();
+  const dragon = { ...base.ducks[0], level: 5, customLevel: 0, slotIndex: 0 };
+  const eligible = { ...base, ducks: [dragon, ...base.ducks.slice(1)], stars: 1_000_000 };
+  const customization = evaluateCentralAction(
+    eligible,
+    { type: 'UPGRADE_STAR_CUSTOMIZATION', duckId: dragon.id, steps: 1 },
+    ctx
+  );
+  assert.equal(customization.receipt.ok, true);
+  assert.ok(customization.nextState.AMF > eligible.AMF);
+
+  const chestState = {
+    ...base,
+    stats: { ...base.stats, extraChestReadyAt: 0 },
+  };
+  const chest = evaluateCentralAction(chestState, { type: 'CLAIM_EXTRA_CHEST' }, ctx);
+  assert.equal(chest.receipt.ok, true);
+  assert.equal(chest.nextState.AMF, chestState.AMF);
+  assert.ok(chest.nextState.stats.medals > chestState.stats.medals);
+});
+
+test('إنجازات التخصيص تستخدم الأوسمة بدل منح AMF', () => {
+  const levelFive = ACHIEVEMENTS_REGISTRY.find((item) => item.id === 'ach_star_10');
+  const levelTen = ACHIEVEMENTS_REGISTRY.find((item) => item.id === 'ach_star_50');
+  assert.equal(Object.hasOwn(levelFive?.reward ?? {}, 'AMF'), false);
+  assert.equal(Object.hasOwn(levelTen?.reward ?? {}, 'AMF'), false);
+  assert.ok((levelFive?.reward.medals ?? 0) > 0);
+  assert.ok((levelTen?.reward.medals ?? 0) > 0);
+});
+
+
+test('مقايضة الطعام والبيض لا تنشئ AMF وتستخدم موارد بديلة', () => {
+  const state = createInitialGameState();
+  const ctx = { nowTs: Date.now(), blitzSecLeft: 0, effectiveCurrentUid: 'test-player' };
+  const cost = getBarterEnergyForMedalsCost(getPlayerTier(state));
+  const trade = reduceTasksArenaAction(
+    { ...state, corn: cost + 1_000 },
+    { type: 'BARTER_TRADE', tradeType: 'CORN_TO_MEDALS' },
+    ctx
+  );
+  assert.equal(trade?.receipt.ok, true);
+  assert.equal(trade?.nextState.AMF, state.AMF);
+  assert.equal(trade?.nextState.stats.medals, state.stats.medals + 15);
+
+  const eggSale = getEggSellReward('egg_10');
+  assert.equal('AMF' in eggSale, false);
+  assert.ok(eggSale.corn > 0);
 });

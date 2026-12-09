@@ -752,7 +752,6 @@ export interface GameStats {
 export interface RewardBundle {
   corn?: number;
   stars?: number;
-  AMF?: number;
   medals?: number;
   hearts?: number;
   keys?: number;

@@ -37,23 +37,23 @@ import {
   TreasuryState,
 } from '../types/game';
 
-const EGG_SELL_REWARD_MAP: Record<EggItemType, { corn: number; stars: number; AMF: number }> = {
-  egg_1: { corn: 6, stars: 0, AMF: 0 },
-  egg_2: { corn: 14, stars: 0, AMF: 0 },
-  egg_3: { corn: 28, stars: 0, AMF: 0 },
-  egg_4: { corn: 65, stars: 0, AMF: 0 },
-  egg_5: { corn: 130, stars: 0, AMF: 1 },
-  egg_6: { corn: 250, stars: 0, AMF: 1 },
-  egg_7: { corn: 460, stars: 0, AMF: 2 },
-  egg_8: { corn: 800, stars: 0, AMF: 3 },
-  egg_9: { corn: 1400, stars: 1, AMF: 5 },
-  egg_10: { corn: 2200, stars: 2, AMF: 8 },
-  egg_love: { corn: 3500, stars: 3, AMF: 12 },
-  grapes: { corn: 14, stars: 0, AMF: 0 },
-  chalice: { corn: 36, stars: 0, AMF: 0 },
-  cornucopia: { corn: 115, stars: 0, AMF: 0 },
-  feast: { corn: 300, stars: 0, AMF: 2 },
-  chest: { corn: 0, stars: 0, AMF: 0 },
+const EGG_SELL_REWARD_MAP: Record<EggItemType, { corn: number; stars: number }> = {
+  egg_1: { corn: 6, stars: 0 },
+  egg_2: { corn: 14, stars: 0 },
+  egg_3: { corn: 28, stars: 0 },
+  egg_4: { corn: 65, stars: 0 },
+  egg_5: { corn: 175, stars: 0 },
+  egg_6: { corn: 330, stars: 0 },
+  egg_7: { corn: 600, stars: 0 },
+  egg_8: { corn: 1000, stars: 0 },
+  egg_9: { corn: 1700, stars: 1 },
+  egg_10: { corn: 2500, stars: 2 },
+  egg_love: { corn: 4000, stars: 3 },
+  grapes: { corn: 14, stars: 0 },
+  chalice: { corn: 36, stars: 0 },
+  cornucopia: { corn: 115, stars: 0 },
+  feast: { corn: 380, stars: 0 },
+  chest: { corn: 0, stars: 0 },
 };
 
 /** المصدر المركزي لنسب الاقتصاد القابلة للتعديل. */
@@ -109,8 +109,8 @@ export function getAdRewardForState(state: GameState): number {
   return Math.max(0, Math.round(getDailyDragonProduction(state) * ECONOMY_RATIOS.incomeRate * ECONOMY_RATIOS.adRate));
 }
 
-export function getEggSellReward(item: EggItemType): { corn: number; stars: number; AMF: number } {
-  return EGG_SELL_REWARD_MAP[item] ?? { corn: 6, stars: 0, AMF: 0 };
+export function getEggSellReward(item: EggItemType): { corn: number; stars: number } {
+  return EGG_SELL_REWARD_MAP[item] ?? { corn: 6, stars: 0 };
 }
 
 export const ECONOMY_LIMITS = {
@@ -617,14 +617,12 @@ export function grantRewardBundle(
     ? applySoftCapDamping(rawCorn, state.corn, softCap, state.treasury.energyEarnedToday ?? 0).finalGain
     : rawCorn;
   const starsGain = Math.max(0, Math.round(bundle.stars ?? 0));
-  const amfGain = Math.max(0, Math.round(bundle.AMF ?? 0));
   const xpGain = Math.max(0, Math.round(bundle.battlePassXp ?? 0));
 
   const nextState: GameState = {
     ...state,
     corn: state.corn + grantedEnergy,
     stars: state.stars + starsGain,
-    AMF: state.AMF + amfGain,
     eggQueue: bundle.eggs?.length ? [...state.eggQueue, ...bundle.eggs] : state.eggQueue,
     battlePass:
       xpGain > 0
@@ -1199,9 +1197,9 @@ export function getBarterStarsToEnergyPayout(_playerTier = 1): number {
 }
 
 /**
- * Progressive Barter Energy -> +12 Dragon Gold (max 3/day)
+ * Food cost for 15 medals, with the price scaling by player tier.
  */
-export function getBarterEnergyForAMFCost(playerTier: number): number {
+export function getBarterEnergyForMedalsCost(playerTier: number): number {
   return Math.round(2200 * getTierScale(playerTier));
 }
 
@@ -1479,19 +1477,18 @@ export interface AllianceActivityChestMeta {
   titleAr: string;
   corn: number;
   stars: number;
-  AMF: number;
   allianceCoins: number;
 }
 
 export const ALLIANCE_ACTIVITY_CHESTS: AllianceActivityChestMeta[] = [
-  { threshold: 25, titleAr: 'صندوق الطليعة', corn: 360, stars: 0, AMF: 1, allianceCoins: 110 },
-  { threshold: 50, titleAr: 'صندوق الإخوة', corn: 640, stars: 0, AMF: 2, allianceCoins: 180 },
-  { threshold: 80, titleAr: 'صندوق الغنائم', corn: 1020, stars: 0, AMF: 3, allianceCoins: 280 },
-  { threshold: 100, titleAr: 'صندوق عرش العش', corn: 1650, stars: 0, AMF: 5, allianceCoins: 460 },
+  { threshold: 25, titleAr: 'صندوق الطليعة', corn: 360, stars: 2, allianceCoins: 110 },
+  { threshold: 50, titleAr: 'صندوق الإخوة', corn: 640, stars: 3, allianceCoins: 180 },
+  { threshold: 80, titleAr: 'صندوق الغنائم', corn: 1020, stars: 4, allianceCoins: 280 },
+  { threshold: 100, titleAr: 'صندوق عرش العش', corn: 1650, stars: 6, allianceCoins: 460 },
 ];
 
 export interface AllianceShopOffer {
-  id: 'shop_energy' | 'shop_eggs' | 'shop_breed_eggs' | 'shop_medals' | 'shop_automerge' | 'shop_hammer' | 'shop_gold';
+  id: 'shop_energy' | 'shop_eggs' | 'shop_breed_eggs' | 'shop_medals' | 'shop_automerge' | 'shop_hammer' | 'shop_key';
   titleAr: string;
   descAr: string;
   costCoins: number;
@@ -1542,11 +1539,11 @@ export const ALLIANCE_SHOP_CATALOG: AllianceShopOffer[] = [
     badgeText: '+2 🔨',
   },
   {
-    id: 'shop_gold',
-    titleAr: 'سبيكة ذهب التنانين',
-    descAr: '+5 ذهب التنانين 💎 للبركات والمواهب',
+    id: 'shop_key',
+    titleAr: 'مفاتيح صندوق السرب',
+    descAr: '+2 مفتاح لفتح صناديق المكافآت',
     costCoins: 520,
-    badgeText: '+5 💎',
+    badgeText: '+2 🔑',
   },
 ];
 
@@ -1602,7 +1599,6 @@ export interface AllianceCoopMissionMeta {
   rewardCorn: number;
   rewardCoins: number;
   rewardStars: number;
-  rewardAMF: number;
   rewardEgg?: EggItemType;
   rewardBreedingEggs?: number;
   rewardXp: number;
@@ -1620,8 +1616,7 @@ export const ALLIANCE_COOP_MISSIONS_CATALOG: AllianceCoopMissionMeta[] = [
     supportBoost: 95,
     rewardCorn: 1550,
     rewardCoins: 460,
-    rewardStars: 0,
-    rewardAMF: 2,
+    rewardStars: 3,
     rewardEgg: 'egg_4',
     rewardXp: 22000,
   },
@@ -1636,8 +1631,7 @@ export const ALLIANCE_COOP_MISSIONS_CATALOG: AllianceCoopMissionMeta[] = [
     supportBoost: 240,
     rewardCorn: 1950,
     rewardCoins: 580,
-    rewardStars: 0,
-    rewardAMF: 3,
+    rewardStars: 4,
     rewardXp: 28000,
   },
   {
@@ -1651,8 +1645,7 @@ export const ALLIANCE_COOP_MISSIONS_CATALOG: AllianceCoopMissionMeta[] = [
     supportBoost: 6500,
     rewardCorn: 3000,
     rewardCoins: 820,
-    rewardStars: 0,
-    rewardAMF: 5,
+    rewardStars: 6,
     rewardXp: 42000,
   },
   {
@@ -1666,8 +1659,7 @@ export const ALLIANCE_COOP_MISSIONS_CATALOG: AllianceCoopMissionMeta[] = [
     supportBoost: 7200,
     rewardCorn: 3400,
     rewardCoins: 980,
-    rewardStars: 0,
-    rewardAMF: 6,
+    rewardStars: 8,
     rewardBreedingEggs: 4,
     rewardXp: 58000,
   },
@@ -1829,7 +1821,6 @@ export interface AllianceMapTargetMeta {
     techPts: number;
     coins: number;
     stars: number;
-    AMF: number;
     egg?: EggItemType;
     breedingEggs?: number;
     poolCorn: number;
@@ -1859,8 +1850,7 @@ export const ALLIANCE_MAP_TARGETS: AllianceMapTargetMeta[] = [
       vaultCorn: 6500,
       techPts: 1800,
       coins: 360,
-      stars: 0,
-      AMF: 1,
+      stars: 2,
       egg: 'egg_3',
       poolCorn: 1800,
       poolCoins: 420,
@@ -1887,8 +1877,7 @@ export const ALLIANCE_MAP_TARGETS: AllianceMapTargetMeta[] = [
       vaultCorn: 12000,
       techPts: 3200,
       coins: 620,
-      stars: 0,
-      AMF: 2,
+      stars: 3,
       poolCorn: 3200,
       poolCoins: 680,
       poolStars: 0,
@@ -1914,8 +1903,7 @@ export const ALLIANCE_MAP_TARGETS: AllianceMapTargetMeta[] = [
       vaultCorn: 16500,
       techPts: 4400,
       coins: 780,
-      stars: 0,
-      AMF: 3,
+      stars: 4,
       breedingEggs: 3,
       poolCorn: 4500,
       poolCoins: 950,
@@ -1942,8 +1930,7 @@ export const ALLIANCE_MAP_TARGETS: AllianceMapTargetMeta[] = [
       vaultCorn: 26000,
       techPts: 6800,
       coins: 1100,
-      stars: 0,
-      AMF: 4,
+      stars: 6,
       egg: 'egg_5',
       poolCorn: 7000,
       poolCoins: 1400,
@@ -1970,8 +1957,7 @@ export const ALLIANCE_MAP_TARGETS: AllianceMapTargetMeta[] = [
       vaultCorn: 38000,
       techPts: 9800,
       coins: 1550,
-      stars: 0,
-      AMF: 6,
+      stars: 8,
       breedingEggs: 5,
       poolCorn: 10500,
       poolCoins: 2100,
@@ -1998,8 +1984,7 @@ export const ALLIANCE_MAP_TARGETS: AllianceMapTargetMeta[] = [
       vaultCorn: 55000,
       techPts: 14500,
       coins: 2200,
-      stars: 0,
-      AMF: 8,
+      stars: 10,
       poolCorn: 16000,
       poolCoins: 3200,
       poolStars: 0,
@@ -2035,7 +2020,7 @@ export function createInitialRewardPool(): AllianceRewardPool {
     corn: 12500,
     allianceCoins: 2400,
     stars: 0,
-    AMF: 8,
+    AMF: 0,
     cycleNumber: 1,
   };
 }
@@ -2047,7 +2032,7 @@ export function createInitialAllianceNotifications(): AllianceNotification[] {
       id: `notif_init_${now}`,
       category: 'DIVIDEND_READY',
       titleAr: 'صندوق توزيع غنائم السرب جاهز!',
-      bodyAr: 'تراكم في صندوق الأرباح 12,500 طعام و 2,400🪙 و 8💎 جاهزة للتوزيع.',
+      bodyAr: 'تراكم في صندوق الأرباح 12,500 طعام و 2,400🪙 جاهزة للتوزيع.',
       createdAt: now - 5 * 60 * 1000,
       read: false,
       targetSubTab: 'ROSTER',
@@ -2323,7 +2308,6 @@ export interface AllianceDividendMemberShare {
   cornShare: number;
   coinsShare: number;
   starsShare: number;
-  amfShare: number;
   isSelf: boolean;
 }
 
@@ -2413,7 +2397,6 @@ export function calculateAllianceDividendBreakdown(
         cornShare: Math.max(40, Math.min(Math.round(cycleCornCeiling * 0.45), Math.round(cappedPoolCorn * ratio))),
         coinsShare: Math.max(15, Math.min(1200, Math.round(pool.allianceCoins * ratio))),
         starsShare: Math.max(0, Math.min(8, Math.round(pool.stars * ratio))),
-        amfShare: Math.max(0, Math.min(4, Math.round(pool.AMF * ratio))),
         isSelf: entry.isSelf,
       };
     })
@@ -2429,7 +2412,6 @@ export function calculateAllianceDividendBreakdown(
     cornShare: 40,
     coinsShare: 15,
     starsShare: 0,
-    amfShare: 0,
     isSelf: true,
   };
   const playerShare = members.find((m) => m.isSelf) ?? members[0] ?? fallbackSelf;

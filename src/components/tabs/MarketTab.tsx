@@ -23,8 +23,6 @@ import { RARITY_STYLE, STORE_PACKAGES, formatCompactNumber } from '../../data/ga
 import { CornIcon, DragonIllustration, GodIllustration, StarIcon } from '../art/DuckArt';
 import { AuctionMarketFilter, DragonExchangeIndex } from '../market/DragonExchangeIndex';
 import { soundFX } from '../../utils/sound';
-import { AdChainCarousel } from '../ads/AdChainCarousel';
-import { AdChainSnapshot } from '../../services/adsgramService';
 import {
   AUCTION_FORBIDDEN_RARITY_MESSAGE,
   AUCTION_MARKET_MODE_SPECS,
@@ -34,6 +32,7 @@ import {
   ECONOMY_LIMITS,
   calculateAuctionNetProceeds,
   calculateDragonUpgradeInvestmentAndPrice,
+  getBarterEnergyForMedalsCost,
   getBarterStarsToEnergyPayout,
   getDragonSellCornPrice,
   getPlayerTier,
@@ -60,13 +59,7 @@ interface MarketTabProps {
   onBuyMarketGod: (godId: string) => void;
   onBuyStorePackage: (packageId: string) => void;
   onWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup') => void;
-  adChain?: AdChainSnapshot | null;
-  adChainLoading?: boolean;
-  adChainBusyIndex?: number | null;
-  onWatchAdChainSlot?: (adIndex: number) => void;
-  onClaimAdChainSlot?: (adIndex: number) => void;
-  onRefreshAdChain?: () => void;
-  onBarterTrade: (tradeType: 'CORN_TO_STARS' | 'STARS_TO_CORN' | 'CORN_TO_GOLD') => void;
+  onBarterTrade: (tradeType: 'STARS_TO_CORN' | 'CORN_TO_MEDALS') => void;
   resolveDragonAuctionQuote?: (dragon: Duck | null) => AutoDragonAuctionQuote;
   onShareAuctionTelegram?: (auction: DragonAuctionRecord) => void;
   onShareMarketTelegram?: () => void;
@@ -186,12 +179,6 @@ export const MarketTab: React.FC<MarketTabProps> = ({
   onClaimSellerAuction,
   onBuyMarketGod,
   onBuyStorePackage,
-  adChain = null,
-  adChainLoading = false,
-  adChainBusyIndex = null,
-  onWatchAdChainSlot,
-  onClaimAdChainSlot,
-  onRefreshAdChain,
   onBarterTrade,
   resolveDragonAuctionQuote,
   onShareAuctionTelegram,
@@ -277,6 +264,10 @@ export const MarketTab: React.FC<MarketTabProps> = ({
 
   const playerTier = getPlayerTier(state);
   const barterStarsPayout = getBarterStarsToEnergyPayout(playerTier);
+  const barterMedalCost = getBarterEnergyForMedalsCost(playerTier);
+  const canTradeMedals =
+    state.corn >= barterMedalCost &&
+    (state.treasury.barterAMFToday ?? 0) < ECONOMY_LIMITS.MAX_DAILY_BARTER_GOLD;
 
   const visibleLiveAuctions = liveAuctions.filter((a) => {
     const mKey = (a.marketKey ?? a.rarity) as AuctionMarketKey;
@@ -760,7 +751,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
               : 'text-slate-300 hover:text-white'
           }`}
         >
-          المتجر والحزم
+          المتجر
         </button>
         <button
           onClick={() => {
@@ -773,7 +764,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
               : 'text-slate-300 hover:text-white'
           }`}
         >
-          مزادات التنانين
+          المزاد
         </button>
         <button
           onClick={() => {
@@ -786,7 +777,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
               : 'text-slate-300 hover:text-white'
           }`}
         >
-          بطاقات البركات
+          البركات
         </button>
       </div>
 
@@ -797,7 +788,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
             <div className="flex items-center justify-between px-1">
               <h3 className="text-sm font-black text-white flex items-center gap-1.5">
                 <ShoppingBag className="w-4 h-4 text-amber-400" />
-                <span>حزم المتجر الرسمية</span>
+                <span>حزم المتجر</span>
               </h3>
               <span className="font-mono-num text-[11px] font-bold text-amber-300">
                 10,000 ★ = $200
@@ -841,16 +832,6 @@ export const MarketTab: React.FC<MarketTabProps> = ({
             </div>
           </div>
 
-          {/* سلسلة الإعلانات المتسلسلة (20 إعلان يومياً) */}
-          <AdChainCarousel
-            adChain={adChain}
-            loading={adChainLoading}
-            busyIndex={adChainBusyIndex}
-            hasDragonLoverPass={state.battlePass.premiumUnlocked}
-            onWatchSlot={(idx) => onWatchAdChainSlot?.(idx)}
-            onClaimSlot={(idx) => onClaimAdChainSlot?.(idx)}
-            onRetryLoad={onRefreshAdChain}
-          />
         </div>
       ) : section === 'GODS' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-6">
@@ -975,6 +956,18 @@ export const MarketTab: React.FC<MarketTabProps> = ({
                     <span className="flex items-center gap-1 text-emerald-400 font-mono-num">
                       ← +{formatCompactNumber(barterStarsPayout)} <CornIcon className="w-3.5 h-3.5" />
                     </span>
+                  </button>
+                  <button
+                    disabled={!canTradeMedals}
+                    onClick={() => onBarterTrade('CORN_TO_MEDALS')}
+                    className={`min-h-[44px] py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-between border ${
+                      canTradeMedals
+                        ? 'bg-slate-900 border-slate-700 hover:border-amber-400 text-white cursor-pointer'
+                        : 'bg-slate-900/50 border-slate-800 text-slate-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <span>طعام التنين · {formatCompactNumber(barterMedalCost)} ⚡</span>
+                    <span className="text-amber-300 font-mono-num">→ +15 🏅</span>
                   </button>
                 </div>
               </div>

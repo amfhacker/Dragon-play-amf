@@ -433,8 +433,8 @@ export const WEEKEND_EVENTS = LIVE_EVENTS_REGISTRY;
 export const TOURNAMENT_MILESTONES: TournamentMilestoneConfig[] = [
   { score: 40, labelAr: '+150 طعام 🍖', reward: { corn: 150 } },
   { score: 100, labelAr: '+250 طعام و +4★ ومسرّع 6س', reward: { corn: 250, stars: 4, breedSpeedup6h: 1 } },
-  { score: 250, labelAr: '+500 طعام و +12★ ومسرّع 12س', reward: { corn: 500, stars: 12, AMF: 2, breedSpeedup12h: 1 } },
-  { score: 400, labelAr: '+800 طعام و +20★ ومسرّع 24س', reward: { corn: 800, stars: 20, AMF: 4, breedSpeedup24h: 1 } },
+  { score: 250, labelAr: '+500 طعام و +12★ ومطرقة ومسرّع 12س', reward: { corn: 500, stars: 12, hammerBoosters: 1, breedSpeedup12h: 1 } },
+  { score: 400, labelAr: '+800 طعام و +20★ ومعزّز دمج ومسرّع 24س', reward: { corn: 800, stars: 20, autoMergeBoosters: 1, breedSpeedup24h: 1 } },
 ];
 
 export const TREASURE_RACE_STEPS: TreasureStepConfig[] = [
@@ -447,8 +447,8 @@ export const TREASURE_RACE_STEPS: TreasureStepConfig[] = [
   {
     step: 2,
     titleAr: 'الخطوة الثانية · مذبح النار',
-    rewardLabelAr: '+280 طاقة + 6 ★ + مسرّع 6س ⏳',
-    reward: { corn: 280, stars: 6, AMF: 3, breedSpeedup6h: 1 },
+    rewardLabelAr: '+280 طاقة + 6 ★ + مفتاح + مسرّع 6س ⏳',
+    reward: { corn: 280, stars: 6, keys: 1, breedSpeedup6h: 1 },
   },
   {
     step: 3,
@@ -459,8 +459,8 @@ export const TREASURE_RACE_STEPS: TreasureStepConfig[] = [
   {
     step: 4,
     titleAr: 'الخطوة الرابعة · خزانة الأساطير',
-    rewardLabelAr: '+650 طاقة + 18 ★ + مسرّع 24س ⏳',
-    reward: { corn: 650, stars: 18, AMF: 5, autoMergeBoosters: 1, breedSpeedup24h: 1 },
+    rewardLabelAr: '+650 طاقة + 18 ★ + معزّز دمج + مسرّع 24س ⏳',
+    reward: { corn: 650, stars: 18, autoMergeBoosters: 2, breedSpeedup24h: 1 },
   },
 ];
 
@@ -476,33 +476,33 @@ export const HONOR_PACKS_REGISTRY: HonorPackConfig[] = [
     id: 'honor_p2',
     titleAr: 'حزمة الشرف الفضية',
     medalsCost: 6,
-    rewardDescAr: '+620 طعام و +4 💎 ومسرّع تزاوج 6س',
-    reward: { corn: 620, AMF: 4, medals: 25, breedSpeedup6h: 1 },
+    rewardDescAr: '+620 طعام و +40 🏅 ومسرّع تزاوج 6س',
+    reward: { corn: 620, medals: 40, breedSpeedup6h: 1 },
   },
   {
     id: 'honor_p3',
     titleAr: 'حزمة الشرف الإمبراطورية',
     medalsCost: 12,
-    rewardDescAr: '+1,400 طعام و +8 💎 ومسرّع تزاوج 12س',
-    reward: { corn: 1400, AMF: 8, eggs: ['egg_5'], breedSpeedup12h: 1 },
+    rewardDescAr: '+1,400 طعام و +25 🏅 وبيضة [5] ومسرّع 12س',
+    reward: { corn: 1400, medals: 25, eggs: ['egg_5'], breedSpeedup12h: 1 },
   },
 ];
 
 export const HEART_MILESTONES_REGISTRY: HeartMilestoneConfig[] = [
   {
     targetHearts: 500,
-    rewardLabelAr: '+320 طعام تنين و +2 💎',
-    reward: { corn: 320, AMF: 2 },
+    rewardLabelAr: '+320 طعام تنين و +10 🏅',
+    reward: { corn: 320, medals: 10 },
   },
   {
     targetHearts: 1200,
-    rewardLabelAr: '+720 طعام تنين و +5 💎 و +20 🏅',
-    reward: { corn: 720, AMF: 5, medals: 20 },
+    rewardLabelAr: '+720 طعام تنين و +35 🏅',
+    reward: { corn: 720, medals: 35 },
   },
   {
     targetHearts: 2500,
-    rewardLabelAr: '+1,500 طعام تنين و +8 💎 وبيضة [6]',
-    reward: { corn: 1500, AMF: 8, eggs: ['egg_6'] },
+    rewardLabelAr: '+1,500 طعام تنين وبيضة [6] ومعزّز دمج',
+    reward: { corn: 1500, eggs: ['egg_6'], autoMergeBoosters: 1 },
   },
 ];
 
@@ -513,8 +513,8 @@ export const ACHIEVEMENTS_REGISTRY: AchievementRegistryItem[] = [
     descAr: 'أطعم التنانين 50 مرة',
     metric: 'feeds',
     target: 50,
-    rewardLabelAr: '+260 طعام تنين و +2 💎',
-    reward: { corn: 260, AMF: 2 },
+    rewardLabelAr: '+260 طعام تنين و +10 🏅',
+    reward: { corn: 260, medals: 10 },
   },
   {
     id: 'ach_merge_60',
@@ -531,8 +531,8 @@ export const ACHIEVEMENTS_REGISTRY: AchievementRegistryItem[] = [
     descAr: 'سلّم 15 قرباناً للمعبد',
     metric: 'errands',
     target: 15,
-    rewardLabelAr: '+550 طعام تنين و +4 💎',
-    reward: { corn: 550, AMF: 4 },
+    rewardLabelAr: '+550 طعام تنين و +15 🏅',
+    reward: { corn: 550, medals: 15 },
   },
   {
     id: 'ach_arena_10',
@@ -549,8 +549,8 @@ export const ACHIEVEMENTS_REGISTRY: AchievementRegistryItem[] = [
     descAr: 'صل بأي تنين إلى تخصيص ★5',
     metric: 'maxCustom',
     target: 5,
-    rewardLabelAr: '+950 طعام تنين و +7 💎',
-    reward: { corn: 950, AMF: 7 },
+    rewardLabelAr: '+950 طعام تنين و +25 🏅',
+    reward: { corn: 950, medals: 25 },
   },
   {
     id: 'ach_star_50',
@@ -558,8 +558,8 @@ export const ACHIEVEMENTS_REGISTRY: AchievementRegistryItem[] = [
     descAr: 'أكمل تخصيص تنين للمستوى ★10 وأرسله للخزانة',
     metric: 'maxCustom',
     target: 10,
-    rewardLabelAr: '+1,800 طعام تنين و +15 💎 وبيضة [6]',
-    reward: { corn: 1800, AMF: 15, eggs: ['egg_6'] },
+    rewardLabelAr: '+1,800 طعام تنين و +45 🏅 وبيضة [6]',
+    reward: { corn: 1800, medals: 45, eggs: ['egg_6'] },
   },
 ];
 
@@ -574,34 +574,34 @@ export const SOCIAL_TASKS_REGISTRY: SocialTaskConfig[] = [
   {
     id: 'soc_tg_chat',
     titleAr: 'شارك في دردشة المربين الرسمية',
-    rewardDescAr: '+200 طعام تنين و +2 💎',
+    rewardDescAr: '+200 طعام تنين و +10 🏅',
     url: 'https://t.me/dragon_amf_chat',
-    reward: { corn: 200, AMF: 2 },
+    reward: { corn: 200, medals: 10 },
   },
   {
     id: 'soc_x_follow',
     titleAr: 'تابع أخبار المواسم والتحديثات',
-    rewardDescAr: '+240 طعام تنين و +3 💎',
+    rewardDescAr: '+240 طعام تنين و +12 🏅',
     url: 'https://x.com',
-    reward: { corn: 240, AMF: 3 },
+    reward: { corn: 240, medals: 12 },
   },
 ];
 
 export const PROMO_CODES_REGISTRY: PromoCodeReward[] = [
-  { code: 'DRAGON', labelAr: 'حزمة التنين الترحيبية', reward: { corn: 320, stars: 8, AMF: 2 } },
+  { code: 'DRAGON', labelAr: 'حزمة التنين الترحيبية', reward: { corn: 320, stars: 8, hammerBoosters: 1 } },
   { code: 'AMF2025', labelAr: 'ذخيرة موسم عرش الجمر', reward: { corn: 450, stars: 12, medals: 15 } },
   { code: 'ARENA', labelAr: 'شحنة فرسان الحلبة', reward: { corn: 280, stars: 7, hammerBoosters: 1 } },
-  { code: 'VIP', labelAr: 'تذكار النخبة الملكي', reward: { corn: 550, stars: 15, AMF: 4, autoMergeBoosters: 1 } },
+  { code: 'VIP', labelAr: 'تذكار النخبة الملكي', reward: { corn: 550, stars: 15, medals: 15, autoMergeBoosters: 1 } },
 ];
 
 export const WHEEL_REWARDS_REGISTRY: WheelRewardSegment[] = [
   { id: 'w_energy_180', label: '+220 طعام تنين 🍖', shortLabel: '+220 🍖', color: '#0284c7', reward: { corn: 220 } },
   { id: 'w_corn_320', label: '+320 طعام تنين 🍖', shortLabel: '+320 🍖', color: '#d97706', reward: { corn: 320 } },
   { id: 'w_breed_speed_6h', label: 'حبة تسريع التزاوج 6س ⏳', shortLabel: 'تسريع 6س ⏳', color: '#be123c', reward: { breedSpeedup6h: 1 } },
-  { id: 'w_gold_4', label: '+4 ذهب تنانين 💎', shortLabel: '+4 💎', color: '#7c3aed', reward: { AMF: 4 } },
+  { id: 'w_gold_4', label: 'معزّز دمج ⚡', shortLabel: 'معزّز ⚡', color: '#7c3aed', reward: { autoMergeBoosters: 1 } },
   { id: 'w_egg_4', label: 'بيضة الزمرد [4] 🥚', shortLabel: 'بيضة [4]', color: '#059669', reward: { eggs: ['egg_4'] } },
   { id: 'w_medals_18', label: '+18 وسام قتال 🏅', shortLabel: '+18 🏅', color: '#e11d48', reward: { medals: 18 } },
-  { id: 'w_jackpot', label: 'جائزة كبرى (+500 طعام ومسرّع 12س)', shortLabel: 'كبرى ⏳', color: '#f59e0b', reward: { corn: 500, AMF: 5, medals: 20, breedSpeedup12h: 1 } },
+  { id: 'w_jackpot', label: 'جائزة كبرى (+500 طعام و +35 🏅 ومسرّع 12س)', shortLabel: 'كبرى ⏳', color: '#f59e0b', reward: { corn: 500, medals: 35, breedSpeedup12h: 1 } },
 ];
 
 export const RIVALS_CATALOG: RivalProfile[] = [
@@ -923,7 +923,6 @@ export interface LeagueTierMeta {
   border: string;
   dailyCorn: number;
   dailyStars: number;
-  dailyAMF: number;
 }
 
 export const LEAGUE_TIERS: LeagueTierMeta[] = [
@@ -935,8 +934,7 @@ export const LEAGUE_TIERS: LeagueTierMeta[] = [
     bg: 'bg-orange-500/15',
     border: 'border-orange-500/40',
     dailyCorn: 280,
-    dailyStars: 0,
-    dailyAMF: 2,
+    dailyStars: 3,
   },
   {
     tier: 'SILVER',
@@ -946,8 +944,7 @@ export const LEAGUE_TIERS: LeagueTierMeta[] = [
     bg: 'bg-slate-400/15',
     border: 'border-slate-400/40',
     dailyCorn: 460,
-    dailyStars: 0,
-    dailyAMF: 3,
+    dailyStars: 4,
   },
   {
     tier: 'GOLD',
@@ -957,8 +954,7 @@ export const LEAGUE_TIERS: LeagueTierMeta[] = [
     bg: 'bg-amber-400/15',
     border: 'border-amber-400/50',
     dailyCorn: 720,
-    dailyStars: 0,
-    dailyAMF: 4,
+    dailyStars: 6,
   },
   {
     tier: 'DIAMOND',
@@ -968,8 +964,7 @@ export const LEAGUE_TIERS: LeagueTierMeta[] = [
     bg: 'bg-sky-400/15',
     border: 'border-sky-400/50',
     dailyCorn: 1050,
-    dailyStars: 0,
-    dailyAMF: 6,
+    dailyStars: 9,
   },
   {
     tier: 'LEGENDARY',
@@ -979,8 +974,7 @@ export const LEAGUE_TIERS: LeagueTierMeta[] = [
     bg: 'bg-rose-500/15',
     border: 'border-rose-400/60',
     dailyCorn: 1450,
-    dailyStars: 0,
-    dailyAMF: 8,
+    dailyStars: 12,
   },
 ];
 
@@ -999,7 +993,7 @@ export interface BattlePassLevelReward {
   freeType: 'corn' | 'stars' | 'eggs' | 'boost';
   freeAmount: number;
   premiumLabel: string;
-  premiumType: 'stars' | 'AMF' | 'duck' | 'boost';
+  premiumType: 'stars' | 'duck' | 'boost';
   premiumAmount: number;
 }
 
@@ -1007,7 +1001,6 @@ export const BATTLE_PASS_LEVELS: BattlePassLevelReward[] = Array.from({ length: 
   const lv = i + 1;
   const freeEggs = Math.min(3, Math.ceil(lv / 4));
   const freeCorn = lv * 135;
-  const premAMF = Math.max(2, Math.round(lv * 1.5));
   const premStars = Math.max(3, Math.round(lv * 2));
   return {
     level: lv,
@@ -1015,16 +1008,9 @@ export const BATTLE_PASS_LEVELS: BattlePassLevelReward[] = Array.from({ length: 
     freeLabel: lv % 2 === 0 ? `+${freeEggs} بيضة` : `+${freeCorn.toLocaleString()} طعام`,
     freeType: lv % 2 === 0 ? 'eggs' : 'corn',
     freeAmount: lv % 2 === 0 ? freeEggs : freeCorn,
-    premiumLabel:
-      lv === 15
-        ? 'تنين أسطوري 👑'
-        : lv % 4 === 0
-          ? '+1 معزز دمج ⚡'
-          : lv % 2 === 0
-            ? `+${premAMF} ذهب 💎`
-            : `+${premStars} ★`,
-    premiumType: lv === 15 ? 'duck' : lv % 4 === 0 ? 'boost' : lv % 2 === 0 ? 'AMF' : 'stars',
-    premiumAmount: lv === 15 ? 1 : lv % 4 === 0 ? 1 : lv % 2 === 0 ? premAMF : premStars,
+    premiumLabel: lv === 15 ? 'تنين أسطوري 👑' : lv % 4 === 0 ? '+1 معزز دمج ⚡' : `+${premStars} ★`,
+    premiumType: lv === 15 ? 'duck' : lv % 4 === 0 ? 'boost' : 'stars',
+    premiumAmount: lv === 15 ? 1 : lv % 4 === 0 ? 1 : premStars,
   };
 });
 
@@ -1301,11 +1287,11 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
     primaryItem: 'egg_5',
     primaryLabelAr: 'بيضة جمشت [5]',
     secondaryItem: 'feast',
-    secondaryLabelAr: 'ذهب التنانين',
+    secondaryLabelAr: 'أوسمة ومفتاح',
     reward: {
       corn: 920,
       stars: 0,
-      AMF: 4,
+      medals: 25,
       eggs: ['egg_5'],
       keys: 1,
       battlePassXp: 35,
@@ -1323,7 +1309,7 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
       stars: 0,
       medals: 2,
       keys: 1,
-      AMF: 3,
+      autoMergeBoosters: 1,
       eggs: ['egg_5', 'egg_5'],
       breedSpeedup12h: 1,
       battlePassXp: 40,
@@ -1339,7 +1325,7 @@ export const DAILY_PASS_REWARDS: DailyPassRewardConfig[] = [
     reward: {
       corn: 1450,
       stars: 0,
-      AMF: 7,
+      medals: 35,
       keys: 2,
       eggs: ['egg_6'],
       autoMergeBoosters: 2,
@@ -1638,7 +1624,7 @@ export function createInitialGameState(): GameState {
     username: 'DRAGON_TAMER',
     corn: 480,
     stars: 12,
-    AMF: 4,
+    AMF: 0,
     breedingEggs: 0,
     luckyBreedingEggs: [],
     ducks: starterDragons,

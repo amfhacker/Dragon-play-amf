@@ -1679,7 +1679,6 @@ export function useGameController() {
       rewardStars: number,
       leaguePts: number,
       xp: number,
-      AMF: number,
       rewardMedals = 0
     ) => {
       runCentralAction(
@@ -1690,7 +1689,6 @@ export function useGameController() {
           rewardStars,
           leaguePts,
           xp,
-          AMF,
           rewardMedals,
         },
         { silentToast: true }
@@ -2777,7 +2775,7 @@ export function useGameController() {
       runCentralAction({ type: 'WATCH_REWARDED_AD', kind, adId }),
     handleSellOwnDragon: (duckId: string, cornPrice: number) =>
       runCentralAction({ type: 'SELL_OWN_DRAGON', duckId, cornPrice }),
-    handleBarterTrade: (tradeType: 'CORN_TO_STARS' | 'STARS_TO_CORN' | 'CORN_TO_GOLD') =>
+    handleBarterTrade: (tradeType: 'STARS_TO_CORN' | 'CORN_TO_MEDALS') =>
       runCentralAction({ type: 'BARTER_TRADE', tradeType }),
     handleListDragonAuction,
     handleBidLiveAuction,
