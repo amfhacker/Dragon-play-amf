@@ -4,8 +4,10 @@ import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
 import { decideTelegramProfileBinding } from './telegramProfileBinding.ts';
 
 export interface ServerlessRequest {
+  method?: string;
   body?: unknown;
   headers: Record<string, string | string[] | undefined>;
+  query?: { dispatch?: unknown };
 }
 
 export interface ServerlessResponse {

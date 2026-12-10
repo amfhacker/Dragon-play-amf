@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/telegram/player-session",
+      "destination": "/api/telegram/bootstrap?dispatch=player-session"
+    }
+  ]
+}
