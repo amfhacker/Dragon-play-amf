@@ -991,9 +991,13 @@ export function useGameController() {
         if (cancelled) return;
         cloudPlayerIdRef.current = null;
         cloudSaveReadyRef.current = false;
+        const apiCode = error instanceof Error ? error.message : '';
+        const safeApiCode = /^(?:PLAYER|SUPABASE|SESSION|INVALID|METHOD)_[A-Z0-9_]{1,56}$/.test(apiCode)
+          ? apiCode
+          : 'PLAYER_STATE_LOAD_FAILED';
         setSessionStatus({
           kind: 'error',
-          code: error instanceof LegacyTelegramSessionError ? error.code : 'PLAYER_STATE_LOAD_FAILED',
+          code: error instanceof LegacyTelegramSessionError ? error.code : safeApiCode,
         });
       });
 
