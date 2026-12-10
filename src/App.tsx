@@ -208,6 +208,17 @@ export function App() {
           <h1 className="mb-3 text-xl font-black">التحقق من حساب اللاعب</h1>
           <p className="mb-6 text-sm leading-7 text-slate-300">{message}</p>
           {sessionStatus.kind === 'error' && (
+            <p className="mb-4 text-xs text-slate-400">
+              رمز التشخيص:{' '}
+              <code
+                className="rounded bg-slate-800 px-2 py-1 font-mono text-amber-200"
+                dir="ltr"
+              >
+                {sessionStatus.code.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64)}
+              </code>
+            </p>
+          )}
+          {sessionStatus.kind === 'error' && (
             <button
               type="button"
               onClick={retrySession}
