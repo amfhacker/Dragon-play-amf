@@ -130,6 +130,11 @@ export function normalizeCloudGameState(state: GameState): GameState {
   const legacyGoldCostKey = 'gold' + 'Cost';
   const asNumber = (value: unknown): number =>
     typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  const defaultWallet = createInitialGameState().wallet;
+  const walletSource = source.wallet as unknown;
+  const wallet = walletSource && typeof walletSource === 'object' && !Array.isArray(walletSource)
+    ? { ...defaultWallet, ...(walletSource as Partial<GameState['wallet']>) }
+    : defaultWallet;
   const stats = { ...((source.stats as unknown) as Record<string, unknown>) };
   const pack = { ...((source.pack as unknown) as Record<string, unknown>) };
   stats.medals = asNumber(stats.medals) + asNumber(stats[legacyHonorKey]) + asNumber(stats[legacyChangeKey]);
@@ -157,10 +162,10 @@ export function normalizeCloudGameState(state: GameState): GameState {
     stats,
     pack,
     godCards,
+    wallet,
   };
   delete result[legacyGoldKey];
   delete result[legacyDmdKey];
-  delete result.wallet;
   delete stats[legacyHonorKey];
   delete stats[legacyChangeKey];
   return (result as unknown) as GameState;

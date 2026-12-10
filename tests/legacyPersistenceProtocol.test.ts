@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createInitialGameState } from '../src/data/gameData.ts';
 import { isCompleteLegacySnapshot, normalizeManifestVersion } from '../server/legacyPlayerStateHandlers.ts';
 import { createLegacyPlayerStateApiService } from '../src/services/legacyPlayerStateApiService.ts';
+import { normalizeCloudGameState, writeCompactedSave } from '../src/engine/storage.ts';
 import type { LegacyTelegramSession } from '../src/services/legacyTelegramSession.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -27,6 +28,18 @@ test('game initializer yields a complete snapshot and partial saves fail closed'
   const partial = { username: state.username, corn: state.corn, ducks: state.ducks };
   assert.equal(isCompleteLegacySnapshot(partial), false);
   assert.equal(isCompleteLegacySnapshot({ ...state, ducks: [] }), false);
+});
+
+test('cloud compaction preserves the required settings wallet and repairs older snapshots missing it', () => {
+  const state = createInitialGameState();
+  const compacted = writeCompactedSave(state);
+  assert.equal(isCompleteLegacySnapshot(compacted), true);
+  assert.deepEqual(compacted.wallet, state.wallet);
+
+  const legacyWithoutWallet = { ...state, wallet: undefined } as unknown as Parameters<typeof normalizeCloudGameState>[0];
+  const normalized = normalizeCloudGameState(legacyWithoutWallet);
+  assert.equal(isCompleteLegacySnapshot(normalized), true);
+  assert.deepEqual(normalized.wallet, createInitialGameState().wallet);
 });
 
 test('manifest bigint versions returned as strings normalize correctly', () => {
