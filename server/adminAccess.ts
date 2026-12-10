@@ -6,11 +6,11 @@ export interface AdminAccessRequest {
 
 export interface AdminProfile {
   id: string;
-  role: 'admin';
+  role: 'ADMIN';
 }
 
 export class AdminAccessError extends Error {
-  readonly code: 'MISSING_AUTHORIZATION' | 'INVALID_SUPABASE_SESSION' | 'ADMIN_PROFILE_NOT_FOUND' | 'ADMIN_REQUIRED';
+  readonly code: 'MISSING_AUTHORIZATION' | 'INVALID_SUPABASE_SESSION' | 'ADMIN_ROLE_LOOKUP_FAILED' | 'ADMIN_REQUIRED';
 
   constructor(code: AdminAccessError['code']) {
     super(code);
@@ -42,18 +42,18 @@ export async function requireAdminProfile(
     throw new AdminAccessError('INVALID_SUPABASE_SESSION');
   }
 
-  const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('id, role')
-    .eq('id', authData.user.id)
+  const { data: adminRole, error: roleError } = await supabase
+    .from('admin_roles')
+    .select('player_id, role')
+    .eq('player_id', authData.user.id)
     .maybeSingle();
 
-  if (profileError || !profile) {
-    throw new AdminAccessError('ADMIN_PROFILE_NOT_FOUND');
+  if (roleError) {
+    throw new AdminAccessError('ADMIN_ROLE_LOOKUP_FAILED');
   }
-  if (profile.role !== 'admin') {
+  if (!adminRole || adminRole.role !== 'ADMIN') {
     throw new AdminAccessError('ADMIN_REQUIRED');
   }
 
-  return { id: String(profile.id), role: 'admin' };
+  return { id: String(adminRole.player_id), role: 'ADMIN' };
 }

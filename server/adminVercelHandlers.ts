@@ -31,7 +31,9 @@ export async function handleAdminOverview(
     return res.status(200).json({ ok: true, overview });
   } catch (error) {
     if (error instanceof AdminAccessError) {
-      const status = error.code === 'ADMIN_REQUIRED' || error.code === 'ADMIN_PROFILE_NOT_FOUND' ? 403 : 401;
+      const status = error.code === 'ADMIN_REQUIRED'
+        ? 403
+        : error.code === 'ADMIN_ROLE_LOOKUP_FAILED' ? 503 : 401;
       return res.status(status).json({ ok: false, code: error.code });
     }
     return res.status(500).json({ ok: false, code: 'ADMIN_OVERVIEW_FAILED' });

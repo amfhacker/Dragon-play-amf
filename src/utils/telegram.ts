@@ -1,3 +1,5 @@
+import { formatTelegramDisplayName } from './telegramDisplayName.ts';
+
 export interface TelegramWebAppUser {
   id?: number;
   first_name?: string;
@@ -120,12 +122,15 @@ export function getTelegramUser(): {
 } | null {
   const user = getTgApp()?.initDataUnsafe?.user;
   if (!user) return null;
-  const rawName = user.username || [user.first_name, user.last_name].filter(Boolean).join('_');
-  const sanitized = rawName.replace(/[^\w\u0600-\u06FF.-]/g, '').slice(0, 18);
   return {
     id: user.id,
     username: user.username?.replace(/[^\w.-]/g, '').slice(0, 32),
-    displayName: sanitized || `TAMER_${String(user.id ?? '').slice(-4) || 'TG'}`,
+    displayName: formatTelegramDisplayName({
+      id: user.id,
+      firstName: user.first_name,
+      lastName: user.last_name,
+      username: user.username,
+    }),
     isPremium: Boolean(user.is_premium),
   };
 }

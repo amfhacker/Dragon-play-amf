@@ -212,6 +212,12 @@ export function useGameController() {
   const [modal, setModal] = useState<ActiveModal>(null);
   const [passInitialTab, setPassInitialTab] = useState<'SEASON' | 'DAILY'>('SEASON');
   const [state, setState] = useState<GameState>(initialLoaded.state);
+  const [telegramDisplayName, setTelegramDisplayName] = useState<string | null>(null);
+  const displayState = useMemo<GameState>(
+    () => telegramDisplayName ? { ...state, username: telegramDisplayName } : state,
+    [state, telegramDisplayName]
+  );
+  const visiblePlayerName = telegramDisplayName ?? state.username;
   const [hasSave, setHasSave] = useState<boolean>(initialLoaded.hasSave);
   const [sessionStatus, setSessionStatus] = useState<PlayerSessionStatus>({ kind: 'checking' });
   const [sessionAttempt, setSessionAttempt] = useState(0);
@@ -263,7 +269,7 @@ export function useGameController() {
     return [
       {
         uid: effectiveCurrentUid,
-        username: state.username,
+        username: visiblePlayerName,
         avatarUrl: active?.skin ?? 'aqua',
         powerRating: selfPowerTotal,
         leaguePoints: state.league.points,
@@ -281,7 +287,7 @@ export function useGameController() {
   }, [
     effectiveCurrentUid,
     selfPowerTotal,
-    state.username,
+    visiblePlayerName,
     state.ducks,
     state.activeDuckIndex,
     state.league.points,
@@ -296,12 +302,12 @@ export function useGameController() {
     () => [
       {
         publicId: effectiveCurrentUid,
-        name: state.username,
+        name: visiblePlayerName,
         score: state.tournament.score,
         powerRating: selfPowerTotal,
       },
     ],
-    [effectiveCurrentUid, state.username, state.tournament.score, selfPowerTotal]
+    [effectiveCurrentUid, visiblePlayerName, state.tournament.score, selfPowerTotal]
   );
 
   const feedChallenges = leaderboardPlayers;
@@ -794,11 +800,6 @@ export function useGameController() {
     [showToast]
   );
 
-  const isGenericName = (name?: string | null): boolean => {
-    const t = String(name || '').trim();
-    return !t || t === 'DRAGON_TAMER' || t === 'AMF Player' || /^TAMER_\d+$/i.test(t);
-  };
-
   const flushSaveNow = useCallback((stateToSave?: GameState) => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -860,24 +861,8 @@ export function useGameController() {
     }
   }, [playerSaveService, showToast]);
 
-  // Telegram initialization is transient; save data remains cloud-backed.
-  useEffect(() => {
-    const cleanup = initTelegramWebApp();
-    const tgUser = getTelegramUser();
-    if (tgUser) {
-      const displayName = (tgUser.displayName || tgUser.username || '').slice(0, 18);
-      if (displayName && !isGenericName(displayName)) {
-        const curName = latestStateRef.current.username;
-        if (isGenericName(curName)) {
-          latestStateRef.current = { ...latestStateRef.current, username: displayName };
-        }
-        setState((prev) =>
-          isGenericName(prev.username) ? { ...prev, username: displayName } : prev
-        );
-      }
-    }
-    return cleanup;
-  }, []);
+  // Telegram identity is verified by the server before its display name is applied.
+  useEffect(() => initTelegramWebApp(), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -893,7 +878,6 @@ export function useGameController() {
           allowUninitialized: bootstrap.binding === 'create',
         });
         if (cancelled) return;
-
         if (cloud.kind === 'incomplete') {
           cloudPlayerIdRef.current = null;
           setSessionStatus({ kind: 'error', code: `PLAYER_${cloud.reason}` });
@@ -978,6 +962,7 @@ export function useGameController() {
           return;
         }
 
+        setTelegramDisplayName(bootstrap.displayName);
         cloudSaveReadyRef.current = true;
         setSessionStatus({ kind: 'ready' });
         try {
@@ -2711,7 +2696,7 @@ export function useGameController() {
     passInitialTab,
     setPassInitialTab,
     openPassModal,
-    state,
+    state: displayState,
     hasSave,
     sessionStatus,
     retrySession,

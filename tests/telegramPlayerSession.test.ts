@@ -9,10 +9,10 @@ const BOT_TOKEN = '123456:TEST_BOT_TOKEN';
 const EXISTING_PROFILE = '4f8e6d23-b627-4b8f-b34f-4f4b07f86f42';
 const NEW_AUTH_USER = '6d2929ba-5bb1-48f1-9a93-c6f04f45fb90';
 
-function makeInitData(userId: number): string {
+function makeInitData(userId: number, username = 'dragon_player'): string {
   const fields = {
     auth_date: String(Math.floor(Date.now() / 1000) - 10),
-    user: JSON.stringify({ id: userId, first_name: 'Player', username: 'dragon_player' }),
+    user: JSON.stringify({ id: userId, first_name: '❀.ارحمك❀. *ليـٌِـٌٌِـωํh๋α์τ็ٌِـٌِـٌٌِـٌِش*', last_name: '👾 AMF⚛✑✇', username, language_code: 'ar' }),
   };
   const dataCheckString = Object.entries(fields)
     .sort(([a], [b]) => a.localeCompare(b))
@@ -51,14 +51,21 @@ test('returning Telegram identity resolves the same durable profile on a fresh d
   } as unknown as SupabaseClient;
   const handler = createTelegramPlayerSessionHandler({ supabase, botToken: BOT_TOKEN });
   const { res, result } = responseRecorder();
-  await handler({ method: 'POST', body: { initData: makeInitData(987654321) } }, res);
+  await handler({ method: 'POST', body: { initData: makeInitData(987654321, 'renamed_player') } }, res);
 
   assert.equal(result.statusCode, 200);
   assert.equal(rpcCalls.length, 1);
   assert.equal(authLookups, 0);
-  const payload = result.payload as { profileId: string; binding: string; sessionToken: string };
+  const firstCallArgs = (rpcCalls[0] as { args: Record<string, unknown> }).args;
+  assert.equal(firstCallArgs.p_telegram_user_id, 987654321);
+  assert.equal(firstCallArgs.p_username, 'renamed_player');
+  assert.equal(firstCallArgs.p_first_name, '❀.ارحمك❀. *ليـٌِـٌٌِـωํh๋α์τ็ٌِـٌِـٌٌِـٌِش*');
+  assert.equal(firstCallArgs.p_last_name, '👾 AMF⚛✑✇');
+  assert.equal(firstCallArgs.p_language_code, 'ar');
+  const payload = result.payload as { profileId: string; binding: string; displayName: string; sessionToken: string };
   assert.equal(payload.profileId, EXISTING_PROFILE);
   assert.equal(payload.binding, 'update');
+  assert.equal(payload.displayName, '❀.ارحمك❀. *ليـٌِـٌٌِـωํh๋α์τ็ٌِـٌِـٌٌِـٌِش* 👾 AMF⚛✑✇');
   const claims = verifyPlayerAppSession(payload.sessionToken);
   assert.equal(claims.sub, EXISTING_PROFILE);
   assert.equal(claims.tgid, '987654321');
@@ -94,6 +101,12 @@ test('new Telegram identity requires validated Auth then creates one durable pro
   assert.equal(calls.length, 2);
   assert.equal(calls[0].p_auth_user_id, null);
   assert.equal(calls[1].p_auth_user_id, NEW_AUTH_USER);
+  for (const call of calls) {
+    assert.equal(call.p_username, 'dragon_player');
+    assert.equal(call.p_first_name, '❀.ارحمك❀. *ليـٌِـٌٌِـωํh๋α์τ็ٌِـٌِـٌٌِـٌِش*');
+    assert.equal(call.p_last_name, '👾 AMF⚛✑✇');
+    assert.equal(call.p_language_code, 'ar');
+  }
   assert.equal(authLookups, 1);
   const payload = result.payload as { profileId: string; binding: string; sessionToken: string };
   assert.equal(payload.profileId, NEW_AUTH_USER);

@@ -260,7 +260,7 @@ export function App() {
             <span className="w-5 h-5 rounded-md bg-amber-400/20 text-amber-400 flex items-center justify-center text-xs font-black">
               🐉
             </span>
-            <span className="font-mono-num text-[11px] font-bold text-slate-200 hidden md:inline">
+            <span className="font-mono-num text-[11px] font-bold text-slate-200 inline max-w-16 sm:max-w-24 md:max-w-40 truncate" dir="auto" title={state.username}>
               {state.username}
             </span>
           </button>

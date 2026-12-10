@@ -14,6 +14,7 @@ const profileId = '4f8e6d23-b627-4b8f-b34f-4f4b07f86f42';
 const session: LegacyTelegramSession = {
   profileId,
   binding: 'update',
+  displayName: 'Player One',
   sessionToken: 'signed-session-token',
   expiresAt: Date.now() + 3600_000,
 };

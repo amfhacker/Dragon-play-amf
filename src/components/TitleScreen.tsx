@@ -161,7 +161,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               {isTelegramVerified ? <ShieldCheck className="w-5 h-5" /> : <UserCheck className="w-5 h-5" />}
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-extrabold text-white truncate">@{username}</div>
+              <div className="text-xs font-extrabold text-white truncate" dir="auto">{username}</div>
               <div className="text-[11px] font-bold text-emerald-300 truncate">
                 {isTelegramVerified ? 'تيليجرام · الحفظ السحابي نشط ✓' : 'الحفظ السحابي بانتظار تسجيل الدخول'}
               </div>

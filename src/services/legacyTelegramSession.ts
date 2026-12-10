@@ -4,6 +4,7 @@ import { getSupabaseBrowserClient } from './supabaseClient.ts';
 export interface LegacyTelegramSession {
   profileId: string;
   binding: 'create' | 'update';
+  displayName: string;
   sessionToken: string;
   expiresAt: number;
 }
@@ -13,6 +14,7 @@ interface SessionPayload {
   code?: string;
   profileId?: string;
   binding?: 'create' | 'update';
+  displayName?: string;
   sessionToken?: string;
   expiresAt?: number;
 }
@@ -80,13 +82,14 @@ async function performBootstrap(): Promise<LegacyTelegramSession> {
   }
 
   if (!response.ok || !payload.ok || !payload.profileId || !payload.sessionToken
-      || !payload.expiresAt || !payload.binding) {
+      || !payload.expiresAt || !payload.binding || !payload.displayName?.trim()) {
     throw new LegacyTelegramSessionError(payload.code || `SESSION_HTTP_${response.status}`);
   }
 
   const session: LegacyTelegramSession = {
     profileId: payload.profileId,
     binding: payload.binding,
+    displayName: payload.displayName,
     sessionToken: payload.sessionToken,
     expiresAt: payload.expiresAt,
   };

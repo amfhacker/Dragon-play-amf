@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
 import { bearerToken, issuePlayerAppSession, PlayerAppSessionError } from './playerAppSession.ts';
+import { formatTelegramDisplayName } from '../src/utils/telegramDisplayName.ts';
 
 export interface TelegramPlayerSessionRequest {
   method?: string;
@@ -91,6 +92,7 @@ export function createTelegramPlayerSessionHandler(deps: TelegramPlayerSessionDe
         binding: resolved.binding,
         sessionToken: session.token,
         expiresAt: session.expiresAt,
+        displayName: formatTelegramDisplayName(telegramUser),
       });
     } catch (error) {
       if (error instanceof TelegramAuthError) {

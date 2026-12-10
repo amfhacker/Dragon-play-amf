@@ -1,7 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
-import { decideTelegramProfileBinding } from './telegramProfileBinding.ts';
 
 export interface ServerlessRequest {
   method?: string;
@@ -74,48 +73,43 @@ export async function handleTelegramBootstrap(
       return;
     }
 
-    const { data: existingProfile, error: lookupError } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('telegram_user_id', telegramUser.id)
-      .maybeSingle();
-    if (lookupError) {
-      res.status(500).json({ ok: false, code: 'PROFILE_LOOKUP_FAILED' });
-      return;
-    }
-
-    const decision = decideTelegramProfileBinding(existingProfile?.id ?? null, authData.user.id);
-    if (decision === 'conflict') {
-      res.status(409).json({ ok: false, code: 'TELEGRAM_ALREADY_BOUND' });
-      return;
-    }
-
-    const { error: profileError } = await supabase.from('profiles').upsert(
+    const { data: resolutionData, error: resolutionError } = await supabase.rpc(
+      'resolve_telegram_player_profile',
       {
-        id: authData.user.id,
-        telegram_user_id: telegramUser.id,
-        username: telegramUser.username ?? null,
-        first_name: telegramUser.firstName,
-        last_name: telegramUser.lastName ?? null,
-        language_code: telegramUser.languageCode ?? null,
-        updated_at: new Date().toISOString(),
+        p_telegram_user_id: telegramUser.id,
+        p_auth_user_id: authData.user.id,
+        p_username: telegramUser.username ?? null,
+        p_first_name: telegramUser.firstName,
+        p_last_name: telegramUser.lastName ?? null,
+        p_language_code: telegramUser.languageCode ?? null,
       },
-      { onConflict: 'telegram_user_id' },
     );
-    if (profileError) {
+    if (resolutionError) {
       res.status(500).json({ ok: false, code: 'PROFILE_UPSERT_FAILED' });
+      return;
+    }
+
+    const resolution = resolutionData as {
+      ok?: boolean;
+      profile_id?: string;
+      binding?: 'create' | 'update';
+      code?: string;
+    } | null;
+    if (!resolution?.ok || !resolution.profile_id || !resolution.binding) {
+      const code = resolution?.code ?? 'TELEGRAM_PROFILE_RESOLUTION_FAILED';
+      res.status(code === 'AUTH_USER_ALREADY_BOUND' ? 409 : 500).json({ ok: false, code });
       return;
     }
 
     const { error: relationalWalletError } = await supabase
       .from('player_wallets')
-      .upsert({ player_id: authData.user.id }, { onConflict: 'player_id', ignoreDuplicates: true });
+      .upsert({ player_id: resolution.profile_id }, { onConflict: 'player_id', ignoreDuplicates: true });
     if (relationalWalletError) {
       res.status(500).json({ ok: false, code: 'PLAYER_DATA_INIT_FAILED' });
       return;
     }
 
-    res.json({ ok: true, profileId: authData.user.id, binding: decision });
+    res.json({ ok: true, profileId: resolution.profile_id, binding: resolution.binding });
   } catch (error) {
     if (error instanceof TelegramAuthError) {
       res.status(401).json({ ok: false, code: error.code });
