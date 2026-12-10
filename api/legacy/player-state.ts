@@ -16,6 +16,8 @@ type ImportStage =
   | 'relational-game-state'
   | 'relational-mission-state'
   | 'relational-state-sections'
+  | 'local-game-storage'
+  | 'relational-game-repository'
   | 'relational-player-state-service'
   | 'supabase-server-client'
   | 'player-session'
@@ -25,6 +27,8 @@ const IMPORT_STAGES: readonly [ImportStage, () => Promise<unknown>][] = [
   ['relational-game-state', () => import('../../src/services/relationalGameState.ts')],
   ['relational-mission-state', () => import('../../src/services/relationalMissionState.ts')],
   ['relational-state-sections', () => import('../../src/services/relationalStateSections.ts')],
+  ['local-game-storage', () => import('../../src/engine/storage.ts')],
+  ['relational-game-repository', () => import('../../src/services/relationalGameRepository.ts')],
   ['relational-player-state-service', () => import('../../src/services/relationalPlayerStateService.ts')],
   ['supabase-server-client', () => import('../../server/adChainSupabaseStore.ts')],
   ['player-session', () => import('../../server/playerAppSession.ts')],
