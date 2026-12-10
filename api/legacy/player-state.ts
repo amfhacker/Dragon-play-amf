@@ -12,12 +12,44 @@ function safeErrorCode(error: unknown): string {
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(code) ? code : 'UNCLASSIFIED';
 }
 
+type ImportStage =
+  | 'relational-game-state'
+  | 'relational-mission-state'
+  | 'relational-state-sections'
+  | 'relational-player-state-service'
+  | 'supabase-server-client'
+  | 'player-session'
+  | 'legacy-player-state-handler';
+
+const IMPORT_STAGES: readonly [ImportStage, () => Promise<unknown>][] = [
+  ['relational-game-state', () => import('../../src/services/relationalGameState.ts')],
+  ['relational-mission-state', () => import('../../src/services/relationalMissionState.ts')],
+  ['relational-state-sections', () => import('../../src/services/relationalStateSections.ts')],
+  ['relational-player-state-service', () => import('../../src/services/relationalPlayerStateService.ts')],
+  ['supabase-server-client', () => import('../../server/adChainSupabaseStore.ts')],
+  ['player-session', () => import('../../server/playerAppSession.ts')],
+];
+
 export default async function handler(req: TelegramPlayerSessionRequest, res: TelegramPlayerSessionResponse) {
   let playerStateHandlers;
+  for (const [stage, load] of IMPORT_STAGES) {
+    try {
+      await load();
+    } catch (error) {
+      console.error('[player-state-api] handler import failed', {
+        stage,
+        errorClass: safeErrorClass(error),
+        errorCode: safeErrorCode(error),
+      });
+      res.status(500).json({ ok: false, code: 'PLAYER_STATE_HANDLER_INIT_FAILED' });
+      return;
+    }
+  }
   try {
     playerStateHandlers = await import('../../server/legacyPlayerStateHandlers.ts');
   } catch (error) {
     console.error('[player-state-api] handler import failed', {
+      stage: 'legacy-player-state-handler',
       errorClass: safeErrorClass(error),
       errorCode: safeErrorCode(error),
     });
