@@ -9,7 +9,7 @@ import {
   calculateAdChainTotals,
   getAdChainRewardSpec,
 } from '../data/adChainRewards';
-import { getSupabaseBrowserClient } from './supabaseClient';
+import { getOrBootstrapLegacyTelegramSession } from './legacyTelegramSession';
 
 export type { AdChainRewardSpec, AdChainSpeedupTier, AdChainStatus };
 export {
@@ -200,11 +200,8 @@ export function hasTelegramLaunchParams(): boolean {
 }
 
 async function getAdsgramAuthHeaders(): Promise<Record<string, string>> {
-  const supabase = getSupabaseBrowserClient();
-  const session = await supabase?.auth.getSession();
-  const accessToken = session?.data.session?.access_token;
-  if (!accessToken) throw new Error('SUPABASE_SESSION_REQUIRED');
-  return { Authorization: `Bearer ${accessToken}` };
+  const session = await getOrBootstrapLegacyTelegramSession();
+  return { Authorization: `Bearer ${session.sessionToken}` };
 }
 
 /**

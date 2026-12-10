@@ -1,6 +1,5 @@
 import type { GameState } from '../types/game.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getSupabaseBrowserClient } from './supabaseClient.ts';
 import {
   buildRelationalGameRows,
   type RelationalDragonRow,
@@ -109,7 +108,5 @@ export function createSupabaseRelationalRepository(client: SupabaseClient): Rela
 }
 
 export function getRelationalGameService() {
-  const client = getSupabaseBrowserClient();
-  if (!client) return null;
-  return createRelationalGameService(createSupabaseRelationalRepository(client));
+  return null;
 }

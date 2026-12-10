@@ -14,7 +14,6 @@ import {
   type RelationalSectionKey,
   type RelationalSectionRow,
 } from './relationalStateSections.ts';
-import { getSupabaseBrowserClient } from './supabaseClient.ts';
 
 export type RelationalStateLoadResult =
   | { kind: 'unavailable'; reason: 'NO_PLAYER' | 'NO_CLIENT' }
@@ -80,18 +79,19 @@ export function createRelationalPlayerStateService(
           ? { kind: 'empty' }
           : { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
       }
-      if (coreResult.kind !== 'loaded') {
-        return { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
-      }
+      if (coreResult.kind !== 'loaded') return { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
 
       const hasCoreState = coreResult.rows.dragons.length > 0 || coreResult.rows.inventory.length > 0;
       if (!sectionRows.length && !hasCoreState) {
-        return options.allowUninitialized
-          ? { kind: 'empty' }
-          : { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
+        return options.allowUninitialized ? { kind: 'empty' } : { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
       }
       if (sectionRows.length > 0 && coreResult.rows.dragons.length === 0) {
         return { kind: 'incomplete', reason: 'DRAGONS_MISSING' };
+      }
+      if (sectionRows.length > 0 && (sectionRows.length !== RELATIONAL_SECTIONS.length
+          || new Set(sectionRows.map((row) => row.section_key)).size !== RELATIONAL_SECTIONS.length
+          || new Set(sectionRows.map((row) => row.state_version)).size !== 1)) {
+        return { kind: 'incomplete', reason: 'STATE_ROWS_MISSING' };
       }
 
       const base = loadSavedState().state;
@@ -126,7 +126,7 @@ export function createRelationalPlayerStateService(
   };
 }
 
+// Browser writes are intentionally disabled; the application uses the signed-session API service.
 export function getRelationalPlayerStateService() {
-  const client = getSupabaseBrowserClient();
-  return client ? createRelationalPlayerStateService(client) : null;
+  return null;
 }

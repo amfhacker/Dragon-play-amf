@@ -72,13 +72,9 @@ import {
   subscribeTelegramLifecycle,
   triggerTelegramHaptic,
 } from '../utils/telegram';
-import { bootstrapTelegramSession, TelegramBootstrapError } from '../services/telegramSession';
+import { bootstrapLegacyTelegramSession, LegacyTelegramSessionError } from '../services/legacyTelegramSession';
+import { getLegacyPlayerStateApiService } from '../services/legacyPlayerStateApiService';
 import { getSocialPersistenceService, type SocialSnapshot } from '../services/socialPersistenceService';
-import {
-  getRelationalPlayerStateService,
-  type RelationalStateLoadResult,
-  type RelationalStateSaveResult,
-} from '../services/relationalPlayerStateService';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -203,12 +199,7 @@ function playReceiptHaptic(haptic?: HapticKind) {
 
 export function useGameController() {
   const [initialLoaded] = useState(() => loadSavedState());
-  const [playerSaveService] = useState(() =>
-    getRelationalPlayerStateService() ?? {
-      load: async (): Promise<RelationalStateLoadResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
-      save: async (): Promise<RelationalStateSaveResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
-    },
-  );
+  const [playerSaveService] = useState(() => getLegacyPlayerStateApiService());
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
   const [godsInitialSubTab, setGodsInitialSubTab] = useState<GodsSubTab>('GODS');
@@ -345,10 +336,16 @@ export function useGameController() {
   effectiveUidRef.current = effectiveCurrentUid;
   const dirtySaveRef = useRef<boolean>(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveInFlightRef = useRef(false);
+  const saveGenerationRef = useRef(0);
+  const saveRetryAttemptRef = useRef(0);
   const cloudPlayerIdRef = useRef<string | null>(null);
   const cloudStateVersionRef = useRef<number | null>(null);
   const cloudSaveReadyRef = useRef(false);
   const [socialPersistence] = useState(() => getSocialPersistenceService());
+  const socialStateReadyRef = useRef(false);
+  const socialSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const allianceDirectoryRef = useRef<RealAllianceDirectoryItem[]>(allianceDirectory);
   allianceDirectoryRef.current = allianceDirectory;
   const persistSocialSnapshot = useCallback((patch: Partial<SocialSnapshot>) => {
@@ -361,7 +358,26 @@ export function useGameController() {
     saveTransientAuctionMarkets(snapshot.auctionMarkets);
     saveTransientAlliances(snapshot.allianceDirectory);
     const playerId = cloudPlayerIdRef.current;
-    if (socialPersistence && playerId) void socialPersistence.save(playerId, snapshot).catch(() => undefined);
+    if (socialPersistence && playerId && socialStateReadyRef.current) {
+      const saveWithRetry = async () => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            await socialPersistence.save(playerId, snapshot);
+            return;
+          } catch (error) {
+            if (attempt === 2) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 500 * (2 ** attempt)));
+          }
+        }
+      };
+      socialSaveQueueRef.current = socialSaveQueueRef.current
+        .catch(() => undefined)
+        .then(saveWithRetry)
+        .catch((error: unknown) => {
+          console.warn('[social state save] request failed after retries', error);
+          setToast('تعذر حفظ بيانات المزاد أو التحالف مؤقتًا؛ حاول مجددًا عند عودة الاتصال.');
+        });
+    }
   }, [socialPersistence]);
   const lastAllianceDonateAtRef = useRef<number>(0);
   const prevReadyTaskIdsRef = useRef<Set<string>>(
@@ -788,28 +804,61 @@ export function useGameController() {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    dirtySaveRef.current = true;
+    if (!cloudSaveReadyRef.current || !cloudPlayerIdRef.current || saveInFlightRef.current) return;
     try {
       const snapshot = writeCompactedSave(stateToSave ?? latestStateRef.current);
-      if (cloudSaveReadyRef.current && cloudPlayerIdRef.current) {
-        void playerSaveService
-          .save(cloudPlayerIdRef.current, snapshot, cloudStateVersionRef.current)
-          .then((result) => {
-            if (result.kind === 'saved') {
-              cloudStateVersionRef.current = result.stateVersion;
-              dirtySaveRef.current = false;
-              setHasSave(true);
-            } else if (result.kind === 'conflict') {
-              cloudSaveReadyRef.current = false;
-            }
-          })
-          .catch(() => {
-            // Keep the current state in memory until the cloud is available again.
-          });
-      }
-    } catch {
-      // Keep the current state in memory if compaction fails.
+      const playerId = cloudPlayerIdRef.current;
+      const generation = saveGenerationRef.current;
+      saveInFlightRef.current = true;
+      void playerSaveService
+        .save(playerId, snapshot, cloudStateVersionRef.current)
+        .then((result) => {
+          if (result.kind === 'saved') {
+            cloudStateVersionRef.current = result.stateVersion;
+            saveRetryAttemptRef.current = 0;
+            if (saveGenerationRef.current === generation) dirtySaveRef.current = false;
+            setHasSave(true);
+            return;
+          }
+          if (result.kind === 'conflict') {
+            cloudSaveReadyRef.current = false;
+            setSessionStatus({ kind: 'error', code: 'PLAYER_STATE_VERSION_CONFLICT' });
+            showToast('تعارضت نسخة الحفظ؛ أوقفنا الكتابة لحماية بيانات الحساب. أعد فتح اللعبة لتحميل أحدث نسخة.');
+            return;
+          }
+          throw new Error('PLAYER_SAVE_UNAVAILABLE');
+        })
+        .catch((error: unknown) => {
+          dirtySaveRef.current = true;
+          const code = error instanceof Error ? error.message : 'PLAYER_SAVE_FAILED';
+          showToast('تعذر حفظ التغييرات الآن؛ ستتم إعادة المحاولة تلقائيًا.');
+          saveRetryAttemptRef.current += 1;
+          if (cloudSaveReadyRef.current && !saveRetryTimerRef.current) {
+            const delay = Math.min(60_000, 1_000 * (2 ** Math.min(saveRetryAttemptRef.current - 1, 6)));
+            saveRetryTimerRef.current = setTimeout(() => {
+              saveRetryTimerRef.current = null;
+              flushSaveNow();
+            }, delay);
+          }
+          console.warn('[player save] request failed; state retained for retry', { code });
+        })
+        .finally(() => {
+          saveInFlightRef.current = false;
+          if (dirtySaveRef.current && saveGenerationRef.current !== generation
+              && cloudSaveReadyRef.current && !saveRetryTimerRef.current) {
+            saveRetryTimerRef.current = setTimeout(() => {
+              saveRetryTimerRef.current = null;
+              flushSaveNow();
+            }, 250);
+          }
+        });
+    } catch (error) {
+      dirtySaveRef.current = true;
+      showToast('تعذر تجهيز الحفظ؛ لم تُحذف التغييرات من الذاكرة.');
+      console.warn('[player save] snapshot compaction failed', error);
     }
-  }, [playerSaveService]);
+  }, [playerSaveService, showToast]);
 
   // Telegram initialization is transient; save data remains cloud-backed.
   useEffect(() => {
@@ -833,9 +882,10 @@ export function useGameController() {
   useEffect(() => {
     let cancelled = false;
     cloudSaveReadyRef.current = false;
+    socialStateReadyRef.current = false;
     setSessionStatus({ kind: 'checking' });
 
-    void bootstrapTelegramSession()
+    void bootstrapLegacyTelegramSession()
       .then(async (bootstrap) => {
         if (cancelled) return;
 
@@ -859,20 +909,16 @@ export function useGameController() {
           try {
             const social = await socialPersistence.load(bootstrap.profileId);
             if (cancelled) return;
-            if (social.auctions.length > 0) {
-              setLiveAuctions(social.auctions);
-              liveAuctionsRef.current = social.auctions;
-            }
-            if (social.auctionMarkets.length > 0) {
-              setAuctionMarkets(social.auctionMarkets);
-              auctionMarketsRef.current = social.auctionMarkets;
-            }
-            if (social.allianceDirectory.length > 0) {
-              setAllianceDirectory(social.allianceDirectory);
-              allianceDirectoryRef.current = social.allianceDirectory;
-            }
-          } catch {
-            // Social state falls back to the in-memory initial snapshot until Supabase is available.
+            setLiveAuctions(social.auctions);
+            liveAuctionsRef.current = social.auctions;
+            const restoredAuctionMarkets = social.auctionMarkets.length ? social.auctionMarkets : buildDefaultAuctionMarkets();
+            setAuctionMarkets(restoredAuctionMarkets);
+            auctionMarketsRef.current = restoredAuctionMarkets;
+            setAllianceDirectory(social.allianceDirectory);
+            allianceDirectoryRef.current = social.allianceDirectory;
+            socialStateReadyRef.current = true;
+          } catch (error) {
+            console.warn('[social state load] failed; writes are disabled to protect existing data', error);
           }
         }
         if (cloud.kind === 'found') {
@@ -885,19 +931,47 @@ export function useGameController() {
           dirtySaveRef.current = false;
         } else if (cloud.kind === 'empty') {
           const freshState = writeCompactedSave(initialLoaded.state);
-          const initialSave = await playerSaveService.save(bootstrap.profileId, freshState, null);
+          let initialSave: Awaited<ReturnType<typeof playerSaveService.save>> | null = null;
+          let initialSaveAttempt = 0;
+          while (!cancelled && !initialSave) {
+            try {
+              const result = await playerSaveService.save(bootstrap.profileId, freshState, null);
+              if (result.kind === 'saved' || result.kind === 'conflict') initialSave = result;
+              else throw new Error('PLAYER_INITIAL_SAVE_UNAVAILABLE');
+            } catch (error) {
+              initialSaveAttempt += 1;
+              console.warn('[player initial save] failed; state retained for retry', error);
+              const delay = Math.min(60_000, 1_000 * (2 ** Math.min(initialSaveAttempt - 1, 6)));
+              await new Promise((resolve) => setTimeout(resolve, delay));
+            }
+          }
           if (cancelled) return;
-          if (initialSave.kind !== 'saved') {
+          if (initialSave?.kind === 'conflict') {
+            const winner = await playerSaveService.load(bootstrap.profileId);
+            if (winner.kind !== 'found') {
+              cloudPlayerIdRef.current = null;
+              setSessionStatus({ kind: 'error', code: 'PLAYER_INITIAL_SAVE_CONFLICT' });
+              return;
+            }
+            cloudPlayerIdRef.current = bootstrap.profileId;
+            cloudStateVersionRef.current = winner.stateVersion;
+            const restored = writeCompactedSave(winner.gameState);
+            latestStateRef.current = restored;
+            setState(restored);
+            setHasSave(true);
+            dirtySaveRef.current = false;
+          } else if (initialSave?.kind === 'saved') {
+            cloudPlayerIdRef.current = bootstrap.profileId;
+            cloudStateVersionRef.current = initialSave.stateVersion;
+            latestStateRef.current = freshState;
+            setState(freshState);
+            setHasSave(true);
+            dirtySaveRef.current = false;
+          } else {
             cloudPlayerIdRef.current = null;
             setSessionStatus({ kind: 'error', code: 'PLAYER_INITIAL_SAVE_FAILED' });
             return;
           }
-          cloudPlayerIdRef.current = bootstrap.profileId;
-          cloudStateVersionRef.current = initialSave.stateVersion;
-          latestStateRef.current = freshState;
-          setState(freshState);
-          setHasSave(true);
-          dirtySaveRef.current = false;
         } else {
           cloudPlayerIdRef.current = null;
           setSessionStatus({ kind: 'error', code: 'PLAYER_STATE_UNAVAILABLE' });
@@ -919,7 +993,7 @@ export function useGameController() {
         cloudSaveReadyRef.current = false;
         setSessionStatus({
           kind: 'error',
-          code: error instanceof TelegramBootstrapError ? error.code : 'PLAYER_STATE_LOAD_FAILED',
+          code: error instanceof LegacyTelegramSessionError ? error.code : 'PLAYER_STATE_LOAD_FAILED',
         });
       });
 
@@ -1223,6 +1297,7 @@ export function useGameController() {
   }, [state.hapticsEnabled]);
 
   useEffect(() => {
+    saveGenerationRef.current += 1;
     dirtySaveRef.current = true;
     if (!saveTimerRef.current) {
       saveTimerRef.current = setTimeout(() => {
@@ -1248,6 +1323,7 @@ export function useGameController() {
       window.removeEventListener('beforeunload', onUnload);
       document.removeEventListener('visibilitychange', onUnload);
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (saveRetryTimerRef.current) clearTimeout(saveRetryTimerRef.current);
       if (dirtySaveRef.current) flushSaveNow();
     };
   }, [flushSaveNow]);

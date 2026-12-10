@@ -1,6 +1,5 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
-import type { AuctionMarketSnapshot, DragonAuctionRecord, RealAllianceDirectoryItem } from '../types/game.ts';
-import { getSupabaseBrowserClient } from './supabaseClient.ts';
+import type { AuctionMarketSnapshot, DragonAuctionRecord, RealAllianceDirectoryItem } from '../types/game';
+import { getOrBootstrapLegacyTelegramSession } from './legacyTelegramSession';
 
 export type SocialSnapshot = {
   auctions: DragonAuctionRecord[];
@@ -10,36 +9,43 @@ export type SocialSnapshot = {
 
 const EMPTY_SNAPSHOT: SocialSnapshot = { auctions: [], auctionMarkets: [], allianceDirectory: [] };
 
-export function createSocialPersistenceService(client: SupabaseClient) {
+export function createSocialPersistenceService() {
+  async function request(method: 'GET' | 'POST', snapshot?: SocialSnapshot) {
+    const session = await getOrBootstrapLegacyTelegramSession();
+    const response = await fetch('/api/legacy/social-state', {
+      method,
+      headers: {
+        authorization: `Bearer ${session.sessionToken}`,
+        ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(method === 'POST' ? { body: JSON.stringify({ snapshot }) } : {}),
+      signal: AbortSignal.timeout(method === 'POST' ? 15000 : 20000),
+    });
+    let payload: { ok?: boolean; code?: string; snapshot?: SocialSnapshot };
+    try {
+      payload = await response.json() as typeof payload;
+    } catch {
+      throw new Error(`SOCIAL_STATE_HTTP_${response.status}`);
+    }
+    if (!response.ok || !payload.ok) throw new Error(payload.code || `SOCIAL_STATE_HTTP_${response.status}`);
+    return payload;
+  }
+
   return {
     async load(playerId: string): Promise<SocialSnapshot> {
-      const { data, error } = await client
-        .from('player_social_state')
-        .select('auctions,auction_markets,alliance_directory')
-        .eq('player_id', playerId)
-        .maybeSingle();
-      if (error) throw error;
-      if (!data) return EMPTY_SNAPSHOT;
-      return {
-        auctions: (data.auctions ?? []) as DragonAuctionRecord[],
-        auctionMarkets: (data.auction_markets ?? []) as AuctionMarketSnapshot[],
-        allianceDirectory: (data.alliance_directory ?? []) as RealAllianceDirectoryItem[],
-      };
+      const session = await getOrBootstrapLegacyTelegramSession();
+      if (session.profileId !== playerId) throw new Error('PLAYER_SESSION_REQUIRED');
+      const result = await request('GET');
+      return result.snapshot ?? EMPTY_SNAPSHOT;
     },
     async save(playerId: string, snapshot: SocialSnapshot): Promise<void> {
-      const { error } = await client.from('player_social_state').upsert({
-        player_id: playerId,
-        auctions: snapshot.auctions.slice(0, 60),
-        auction_markets: snapshot.auctionMarkets.slice(0, 12),
-        alliance_directory: snapshot.allianceDirectory.slice(0, 60),
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'player_id' });
-      if (error) throw error;
+      const session = await getOrBootstrapLegacyTelegramSession();
+      if (session.profileId !== playerId) throw new Error('PLAYER_SESSION_REQUIRED');
+      await request('POST', snapshot);
     },
   };
 }
 
 export function getSocialPersistenceService() {
-  const client = getSupabaseBrowserClient();
-  return client ? createSocialPersistenceService(client) : null;
+  return createSocialPersistenceService();
 }

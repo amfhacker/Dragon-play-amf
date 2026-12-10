@@ -7,6 +7,10 @@ import express from 'express';
 
 import { getSharedAdChainStore } from './server/adChainDb.ts';
 import { handleTelegramBootstrap, handleTelegramVerify } from './server/telegramServerlessHandlers.ts';
+import { bearerToken, PlayerAppSessionError, verifyPlayerAppSession } from './server/playerAppSession.ts';
+import { handleTelegramPlayerSession } from './server/telegramPlayerSessionHandlers.ts';
+import { handleLegacyPlayerStateGet, handleLegacyPlayerStateSave } from './server/legacyPlayerStateHandlers.ts';
+import { handleLegacySocialState } from './server/legacySocialStateHandlers.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,9 +24,23 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '1mb' }));
 
   const adChainStore = getSharedAdChainStore();
+  const authorizedPlayerId = (req: express.Request, res: express.Response): string | null => {
+    const token = bearerToken({ authorization: req.headers.authorization });
+    if (!token) {
+      res.status(401).json({ ok: false, code: 'MISSING_AUTHORIZATION' });
+      return null;
+    }
+    try {
+      return verifyPlayerAppSession(token).sub;
+    } catch (error) {
+      const code = error instanceof PlayerAppSessionError ? error.code : 'INVALID_PLAYER_SESSION';
+      res.status(code === 'SESSION_SIGNING_NOT_CONFIGURED' ? 503 : 401).json({ ok: false, code });
+      return null;
+    }
+  };
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -41,9 +59,26 @@ async function startServer() {
     await handleTelegramBootstrap(req, res);
   });
 
+  app.post('/api/telegram/player-session', async (req, res) => {
+    await handleTelegramPlayerSession(req, res);
+  });
+
+  app.get('/api/legacy/player-state', async (req, res) => {
+    await handleLegacyPlayerStateGet(req, res);
+  });
+
+  app.post('/api/legacy/player-state', async (req, res) => {
+    await handleLegacyPlayerStateSave(req, res);
+  });
+
+  app.all('/api/legacy/social-state', async (req, res) => {
+    await handleLegacySocialState(req, res);
+  });
+
   app.get('/api/ad-chain', (req, res) => {
+    const playerActorKey = authorizedPlayerId(req, res);
+    if (!playerActorKey) return;
     try {
-      const playerActorKey = String(req.query.playerActorKey ?? '');
       const chain = adChainStore.getPlayerAdChain(playerActorKey);
       res.json({ ok: true, chain });
     } catch {
@@ -52,8 +87,10 @@ async function startServer() {
   });
 
   app.post('/api/ad-chain/start', (req, res) => {
+    const playerActorKey = authorizedPlayerId(req, res);
+    if (!playerActorKey) return;
     try {
-      const { playerActorKey, adIndex } = req.body ?? {};
+      const { adIndex } = req.body ?? {};
       const result = adChainStore.attemptOpenAd(String(playerActorKey ?? ''), Number(adIndex));
       res.status(result.allowed ? 200 : 403).json(result);
     } catch {
@@ -62,8 +99,10 @@ async function startServer() {
   });
 
   app.post('/api/ad-chain/watch-complete', (req, res) => {
+    const playerActorKey = authorizedPlayerId(req, res);
+    if (!playerActorKey) return;
     try {
-      const { playerActorKey, adIndex, rewarded, adsgramProof } = req.body ?? {};
+      const { adIndex, rewarded, adsgramProof } = req.body ?? {};
       const result = adChainStore.recordAdWatchResult(
         String(playerActorKey ?? ''),
         Number(adIndex),
@@ -79,8 +118,10 @@ async function startServer() {
   });
 
   app.post('/api/ad-chain/claim', (req, res) => {
+    const playerActorKey = authorizedPlayerId(req, res);
+    if (!playerActorKey) return;
     try {
-      const { playerActorKey, adIndex } = req.body ?? {};
+      const { adIndex } = req.body ?? {};
       const result = adChainStore.claimAdReward(String(playerActorKey ?? ''), Number(adIndex));
       res.status(result.ok ? 200 : 409).json(result);
     } catch {
