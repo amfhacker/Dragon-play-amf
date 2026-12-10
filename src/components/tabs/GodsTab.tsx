@@ -30,7 +30,7 @@ import {
   SquadTalentKey,
   SwarmDragonGearSlot,
   SwarmDragonUpgradeKey,
-} from '../../types/game';
+} from '../../types/game.ts';
 import {
   ALLIANCE_ACTIVITY_CHESTS,
   ALLIANCE_COOP_MISSIONS_CATALOG,
@@ -61,18 +61,18 @@ import {
   getAllianceTechRequirements,
   getPlayerTier,
   getSwarmDragonLevelUpCost,
-} from '../../utils/economyEngine';
-import { TempleAltarBackdrop } from '../art/SceneBackdrops';
-import { soundFX } from '../../utils/sound';
-import { renderEmblemGlyph, SortedRosterMember } from './alliance/AllianceHelpers';
-import { AllianceDirectoryPanel } from './alliance/AllianceDirectoryPanel';
-import { AllianceHqPanel } from './alliance/AllianceHqPanel';
-import { AllianceMapPanel } from './alliance/AllianceMapPanel';
-import { AllianceResearchPanel } from './alliance/AllianceResearchPanel';
-import { AllianceMissionsPanel } from './alliance/AllianceMissionsPanel';
-import { AllianceShopPanel } from './alliance/AllianceShopPanel';
-import { AllianceRosterPanel } from './alliance/AllianceRosterPanel';
-import { AllianceModals } from './alliance/AllianceModals';
+} from '../../utils/economyEngine.ts';
+import { TempleAltarBackdrop } from '../art/SceneBackdrops.tsx';
+import { soundFX } from '../../utils/sound.ts';
+import { renderEmblemGlyph, SortedRosterMember } from './alliance/AllianceHelpers.tsx';
+import { AllianceDirectoryPanel } from './alliance/AllianceDirectoryPanel.tsx';
+import { AllianceHqPanel } from './alliance/AllianceHqPanel.tsx';
+import { AllianceMapPanel } from './alliance/AllianceMapPanel.tsx';
+import { AllianceResearchPanel } from './alliance/AllianceResearchPanel.tsx';
+import { AllianceMissionsPanel } from './alliance/AllianceMissionsPanel.tsx';
+import { AllianceShopPanel } from './alliance/AllianceShopPanel.tsx';
+import { AllianceRosterPanel } from './alliance/AllianceRosterPanel.tsx';
+import { AllianceModals } from './alliance/AllianceModals.tsx';
 
 export type AllianceMainSubTab = 'HQ' | 'MAP' | 'RESEARCH' | 'MISSIONS' | 'SHOP' | 'ROSTER';
 

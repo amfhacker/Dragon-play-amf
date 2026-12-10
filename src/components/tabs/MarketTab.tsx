@@ -18,11 +18,11 @@ import {
   DragonAuctionRecord,
   Duck,
   GameState,
-} from '../../types/game';
-import { RARITY_STYLE, STORE_PACKAGES, formatCompactNumber } from '../../data/gameData';
-import { CornIcon, DragonIllustration, GodIllustration, StarIcon } from '../art/DuckArt';
-import { AuctionMarketFilter, DragonExchangeIndex } from '../market/DragonExchangeIndex';
-import { soundFX } from '../../utils/sound';
+} from '../../types/game.ts';
+import { RARITY_STYLE, STORE_PACKAGES, formatCompactNumber } from '../../data/gameData.ts';
+import { CornIcon, DragonIllustration, GodIllustration, StarIcon } from '../art/DuckArt.tsx';
+import { AuctionMarketFilter, DragonExchangeIndex } from '../market/DragonExchangeIndex.tsx';
+import { soundFX } from '../../utils/sound.ts';
 import {
   AUCTION_FORBIDDEN_RARITY_MESSAGE,
   AUCTION_MARKET_MODE_SPECS,
@@ -39,7 +39,7 @@ import {
   isAllowedAuctionRarity,
   resolveAuctionMarketKey,
   resolveDragonSize,
-} from '../../utils/economyEngine';
+} from '../../utils/economyEngine.ts';
 
 interface MarketTabProps {
   state: GameState;

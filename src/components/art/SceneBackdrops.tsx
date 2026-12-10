@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { clampCustomLevel, getStarTierMeta } from '../../utils/economyEngine';
+import { clampCustomLevel, getStarTierMeta } from '../../utils/economyEngine.ts';
 
 export interface SanctuaryBackdropProps {
   className?: string;

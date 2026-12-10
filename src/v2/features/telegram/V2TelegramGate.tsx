@@ -1,4 +1,4 @@
-import type { V2SessionStatus } from '../session/v2Session';
+import type { V2SessionStatus } from '../session/v2Session.ts';
 
 interface V2TelegramGateProps {
   status: V2SessionStatus;

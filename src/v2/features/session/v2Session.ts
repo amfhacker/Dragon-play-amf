@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { bootstrapTelegramSession } from '../../../services/telegramSession';
+import { bootstrapTelegramSession } from '../../../services/telegramSession.ts';
 
 export type V2SessionStatus = 'checking' | 'verified' | 'error';
 

@@ -11,22 +11,22 @@ import {
   VolumeX,
   Wallet,
 } from 'lucide-react';
-import { MainTab } from './types/game';
-import { formatCompactNumber } from './data/gameData';
-import { getTelegramUser, triggerTelegramHaptic } from './utils/telegram';
-import { soundFX } from './utils/sound';
-import { CornIcon, StarIcon } from './components/art/DuckArt';
-import { TitleScreen } from './components/TitleScreen';
-import { DucksTab } from './components/tabs/DucksTab';
-import { EggsTab } from './components/tabs/EggsTab';
-import { ArenaTab } from './components/tabs/ArenaTab';
-import { GodsTab } from './components/tabs/GodsTab';
-import { TasksTab } from './components/tabs/TasksTab';
-import { MarketTab } from './components/tabs/MarketTab';
-import { AuctionAlertOverlay } from './components/modals/AuctionAlertOverlay';
-import { GameModals } from './components/modals/GameModals';
-import { RankingsModal } from './components/modals/RankingsModal';
-import { useGameController } from './hooks/useGameController';
+import { MainTab } from './types/game.ts';
+import { formatCompactNumber } from './data/gameData.ts';
+import { getTelegramUser, triggerTelegramHaptic } from './utils/telegram.ts';
+import { soundFX } from './utils/sound.ts';
+import { CornIcon, StarIcon } from './components/art/DuckArt.tsx';
+import { TitleScreen } from './components/TitleScreen.tsx';
+import { DucksTab } from './components/tabs/DucksTab.tsx';
+import { EggsTab } from './components/tabs/EggsTab.tsx';
+import { ArenaTab } from './components/tabs/ArenaTab.tsx';
+import { GodsTab } from './components/tabs/GodsTab.tsx';
+import { TasksTab } from './components/tabs/TasksTab.tsx';
+import { MarketTab } from './components/tabs/MarketTab.tsx';
+import { AuctionAlertOverlay } from './components/modals/AuctionAlertOverlay.tsx';
+import { GameModals } from './components/modals/GameModals.tsx';
+import { RankingsModal } from './components/modals/RankingsModal.tsx';
+import { useGameController } from './hooks/useGameController.ts';
 
 export function App() {
   const {

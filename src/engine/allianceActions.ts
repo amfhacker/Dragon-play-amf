@@ -3,7 +3,7 @@ import {
   AllianceActiveResearch,
   AllianceJoinConditions,
   GameState,
-} from '../types/game';
+} from '../types/game.ts';
 import {
   ALLIANCE_ACTIVITY_CHESTS,
   ALLIANCE_BLESSING_RESEARCH_MISSIONS,
@@ -36,19 +36,19 @@ import {
   getFirstUnlockedDragonIndex,
   isDragonSlotLocked,
   normalizeDragonSlots,
-} from '../utils/economyEngine';
+} from '../utils/economyEngine.ts';
 import {
   CentralActionContext,
   CentralActionOutcome,
   CentralGameAction,
-} from './types';
+} from './types.ts';
 import {
   applyAllianceXpAndLevelNotification,
   toRallyDragon,
   withBurnedEnergy,
   withEarnedEnergy,
   withEarnedStars,
-} from './economyHelpers';
+} from './economyHelpers.ts';
 
 function reject(prev: GameState, message?: string): CentralActionOutcome {
   return {

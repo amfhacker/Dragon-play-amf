@@ -16,18 +16,18 @@ import {
   AllianceOccupiedSite,
   AllianceTechId,
   GameState,
-} from '../../../types/game';
-import { RARITY_STYLE } from '../../../data/gameData';
+} from '../../../types/game.ts';
+import { RARITY_STYLE } from '../../../data/gameData.ts';
 import {
   ALLIANCE_MAP_TARGETS,
   ALLIANCE_RALLY_PREP_OPTIONS,
   AllianceMapTargetMeta,
   formatDurationAr,
-} from '../../../utils/economyEngine';
-import { DragonIllustration } from '../../art/DuckArt';
-import { soundFX } from '../../../utils/sound';
-import { SectionCard, SectionHeader } from '../../ui/SectionCard';
-import { renderEmblemGlyph } from './AllianceHelpers';
+} from '../../../utils/economyEngine.ts';
+import { DragonIllustration } from '../../art/DuckArt.tsx';
+import { soundFX } from '../../../utils/sound.ts';
+import { SectionCard, SectionHeader } from '../../ui/SectionCard.tsx';
+import { renderEmblemGlyph } from './AllianceHelpers.tsx';
 
 interface AllianceMapPanelProps {
   state: GameState;

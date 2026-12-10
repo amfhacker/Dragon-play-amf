@@ -10,20 +10,20 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { EggItemType, GameState, GodOrder } from '../../types/game';
+import { EggItemType, GameState, GodOrder } from '../../types/game.ts';
 import {
   ACTIVE_SEASON,
   EGG_ITEM_META,
   TOURNAMENT_MILESTONES,
   formatTimer,
-} from '../../data/gameData';
+} from '../../data/gameData.ts';
 import {
   ECONOMY_LIMITS,
   getEggSellReward,
-} from '../../utils/economyEngine';
-import { ItemIcon } from '../art/DuckArt';
-import { TempleAltarBackdrop } from '../art/SceneBackdrops';
-import { soundFX } from '../../utils/sound';
+} from '../../utils/economyEngine.ts';
+import { ItemIcon } from '../art/DuckArt.tsx';
+import { TempleAltarBackdrop } from '../art/SceneBackdrops.tsx';
+import { soundFX } from '../../utils/sound.ts';
 
 interface EggsTabProps {
   state: GameState;

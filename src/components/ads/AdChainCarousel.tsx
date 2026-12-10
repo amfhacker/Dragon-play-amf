@@ -5,8 +5,8 @@ import {
   AD_CHAIN_TOTAL_STEPS,
   AdChainSlot,
   AdChainSnapshot,
-} from '../../services/adsgramService';
-import { CornIcon } from '../art/DuckArt';
+} from '../../services/adsgramService.ts';
+import { CornIcon } from '../art/DuckArt.tsx';
 
 interface AdChainCarouselProps {
   adChain: AdChainSnapshot | null;

@@ -5,9 +5,9 @@ import {
   AuctionMarketMode,
   AuctionMarketSnapshot,
   DragonAuctionRecord,
-} from '../../types/game';
-import { RARITY_STYLE, formatCompactNumber } from '../../data/gameData';
-import { AUCTION_MARKET_MODE_SPECS, AUCTION_MARKET_SPECS } from '../../utils/economyEngine';
+} from '../../types/game.ts';
+import { RARITY_STYLE, formatCompactNumber } from '../../data/gameData.ts';
+import { AUCTION_MARKET_MODE_SPECS, AUCTION_MARKET_SPECS } from '../../utils/economyEngine.ts';
 
 export type AuctionMarketFilter = 'ALL' | AuctionMarketKey | 'MY_MARKET';
 

@@ -1,5 +1,5 @@
-import { AllianceRallyDragon, Duck, EggItemType, GameState, GridCell } from '../types/game';
-import { getFeedCost } from '../data/gameData';
+import { AllianceRallyDragon, Duck, EggItemType, GameState, GridCell } from '../types/game.ts';
+import { getFeedCost } from '../data/gameData.ts';
 import {
   appendAllianceLog,
   appendAllianceNotification,
@@ -9,7 +9,7 @@ import {
   getEnergySoftCap,
   getLevelRequiredFeeds,
   getPlayerTier,
-} from '../utils/economyEngine';
+} from '../utils/economyEngine.ts';
 
 export function withEarnedEnergy(
   prev: GameState,

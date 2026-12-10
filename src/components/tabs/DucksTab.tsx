@@ -17,7 +17,7 @@ import {
   TimerReset,
   Zap,
 } from 'lucide-react';
-import { BreedingSpeedupTier, Duck, GameState, Rarity } from '../../types/game';
+import { BreedingSpeedupTier, Duck, GameState, Rarity } from '../../types/game.ts';
 import {
   ACTIVE_SEASON,
   BATTLE_PASS_LEVELS,
@@ -32,7 +32,7 @@ import {
   getDuckCombatStats,
   getFeedCost,
   getSlotEfficiency,
-} from '../../data/gameData';
+} from '../../data/gameData.ts';
 import {
   ECONOMY_LIMITS,
   clampCustomLevel,
@@ -46,12 +46,12 @@ import {
   getXlEggUpgradeCost,
   isDragonSlotLocked,
   resolveDragonSize,
-} from '../../utils/economyEngine';
-import { CentralActionReceipt } from '../../engine/types';
-import { CornIcon, DmdIcon, DragonIllustration, StarIcon } from '../art/DuckArt';
-import { SanctuaryBackdrop } from '../art/SceneBackdrops';
-import { LuckyEggHatchOverlay, LuckyEggHatchOutcome } from '../modals/LuckyEggHatchOverlay';
-import { soundFX } from '../../utils/sound';
+} from '../../utils/economyEngine.ts';
+import { CentralActionReceipt } from '../../engine/types.ts';
+import { CornIcon, DmdIcon, DragonIllustration, StarIcon } from '../art/DuckArt.tsx';
+import { SanctuaryBackdrop } from '../art/SceneBackdrops.tsx';
+import { LuckyEggHatchOverlay, LuckyEggHatchOutcome } from '../modals/LuckyEggHatchOverlay.tsx';
+import { soundFX } from '../../utils/sound.ts';
 
 interface FloatingParticle {
   id: number;

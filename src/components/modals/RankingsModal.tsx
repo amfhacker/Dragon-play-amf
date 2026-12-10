@@ -5,16 +5,16 @@ import {
   GameState,
   PlayerLeaderboardEntry,
   RealAllianceDirectoryItem,
-} from '../../types/game';
+} from '../../types/game.ts';
 import {
   LIVE_EVENTS_REGISTRY,
   formatCompactNumber,
   formatTimer,
   getDuckCombatStats,
   getLeagueMeta,
-} from '../../data/gameData';
-import { soundFX } from '../../utils/sound';
-import { renderEmblemGlyph } from '../tabs/alliance/AllianceHelpers';
+} from '../../data/gameData.ts';
+import { soundFX } from '../../utils/sound.ts';
+import { renderEmblemGlyph } from '../tabs/alliance/AllianceHelpers.tsx';
 
 interface RankingsModalProps {
   open: boolean;

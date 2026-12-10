@@ -29,7 +29,7 @@ import {
   TournamentMilestoneConfig,
   TreasureStepConfig,
   WheelRewardSegment,
-} from '../types/game';
+} from '../types/game.ts';
 import {
   calculateCustomUpgradeCost,
   calculateDragonFeedCost,
@@ -48,7 +48,7 @@ import {
   getDragonMaxDmdPrice,
   getLevelRequiredFeeds,
   resolveDragonSize,
-} from '../utils/economyEngine';
+} from '../utils/economyEngine.ts';
 
 export const RARITY_ORDER: Rarity[] = ['COMMON', 'UNCOMMON', 'RARE', 'EPIC', 'LEGENDARY'];
 

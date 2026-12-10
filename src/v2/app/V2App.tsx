@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { V2TelegramGate } from '../features/telegram/V2TelegramGate';
-import { useV2Session } from '../features/session/v2Session';
-import { useV2PlayerState } from '../features/player/v2PlayerState';
-import { submitV2Operation } from '../features/operations/v2Operations';
-import { V2ApiError } from '../services/v2ApiClient';
+import { V2TelegramGate } from '../features/telegram/V2TelegramGate.tsx';
+import { useV2Session } from '../features/session/v2Session.ts';
+import { useV2PlayerState } from '../features/player/v2PlayerState.ts';
+import { submitV2Operation } from '../features/operations/v2Operations.ts';
+import { V2ApiError } from '../services/v2ApiClient.ts';
 
 const featureCards = [
   { icon: '🐉', title: 'التنانين', detail: 'إدارة مجموعتك وتطويرها', tone: 'gold' },

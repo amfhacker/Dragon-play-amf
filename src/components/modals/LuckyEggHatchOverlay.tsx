@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import { DuckSkinId, EggItemType, Rarity } from '../../types/game';
-import { RARITY_STYLE } from '../../data/gameData';
-import { CornIcon, DragonIllustration, ItemIcon, StarIcon } from '../art/DuckArt';
-import { soundFX } from '../../utils/sound';
+import { DuckSkinId, EggItemType, Rarity } from '../../types/game.ts';
+import { RARITY_STYLE } from '../../data/gameData.ts';
+import { CornIcon, DragonIllustration, ItemIcon, StarIcon } from '../art/DuckArt.tsx';
+import { soundFX } from '../../utils/sound.ts';
 
 export interface LuckyEggHatchOutcome {
   eggId: string;

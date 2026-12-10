@@ -28,19 +28,19 @@ import {
   AllianceNotification,
   AllianceVisibility,
   GameState,
-} from '../../../types/game';
-import { RARITY_STYLE } from '../../../data/gameData';
+} from '../../../types/game.ts';
+import { RARITY_STYLE } from '../../../data/gameData.ts';
 import {
   ALLIANCE_EMBLEM_CATALOG,
   ALLIANCE_ROLE_META,
   AllianceLevelPerkEntry,
   formatDurationAr,
   getAllianceLevelInfo,
-} from '../../../utils/economyEngine';
-import { DragonIllustration } from '../../art/DuckArt';
-import { soundFX } from '../../../utils/sound';
-import { renderEmblemGlyph } from './AllianceHelpers';
-import { AllianceMainSubTab } from '../GodsTab';
+} from '../../../utils/economyEngine.ts';
+import { DragonIllustration } from '../../art/DuckArt.tsx';
+import { soundFX } from '../../../utils/sound.ts';
+import { renderEmblemGlyph } from './AllianceHelpers.tsx';
+import { AllianceMainSubTab } from '../GodsTab.tsx';
 
 interface AllianceModalsProps {
   state: GameState;

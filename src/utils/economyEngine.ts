@@ -35,7 +35,7 @@ import {
   SwarmDragonState,
   SwarmDragonUpgradeKey,
   TreasuryState,
-} from '../types/game';
+} from '../types/game.ts';
 
 const EGG_SELL_REWARD_MAP: Record<EggItemType, { corn: number; stars: number }> = {
   egg_1: { corn: 6, stars: 0 },

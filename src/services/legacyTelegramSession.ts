@@ -1,5 +1,5 @@
-import { getTelegramRawInitData } from '../utils/telegram';
-import { getSupabaseBrowserClient } from './supabaseClient';
+import { getTelegramRawInitData } from '../utils/telegram.ts';
+import { getSupabaseBrowserClient } from './supabaseClient.ts';
 
 export interface LegacyTelegramSession {
   profileId: string;

@@ -22,14 +22,14 @@ import {
   AllianceLogType,
   AllianceRewardPool,
   GameState,
-} from '../../../types/game';
+} from '../../../types/game.ts';
 import {
   ALLIANCE_DAILY_LIMITS,
   ALLIANCE_DONATION_TIERS,
   AllianceDonationKind,
-} from '../../../utils/economyEngine';
-import { soundFX } from '../../../utils/sound';
-import { SectionCard, SectionHeader } from '../../ui/SectionCard';
+} from '../../../utils/economyEngine.ts';
+import { soundFX } from '../../../utils/sound.ts';
+import { SectionCard, SectionHeader } from '../../ui/SectionCard.tsx';
 
 interface AllianceHqPanelProps {
   state: GameState;

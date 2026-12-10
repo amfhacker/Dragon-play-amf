@@ -1,4 +1,4 @@
-import { Duck, EggItemType, GameState, RewardBundle } from '../types/game';
+import { Duck, EggItemType, GameState, RewardBundle } from '../types/game.ts';
 import {
   ACHIEVEMENTS_REGISTRY,
   ACTIVE_SEASON,
@@ -19,7 +19,7 @@ import {
   formatCompactNumber,
   getFeedCost,
   getLeagueMeta,
-} from '../data/gameData';
+} from '../data/gameData.ts';
 import {
   ECONOMY_LIMITS,
   getDragonMarketPrice,
@@ -34,20 +34,20 @@ import {
   grantRewardBundle,
   isDragonSlotLocked,
   normalizeDragonSlots,
-} from '../utils/economyEngine';
-import { normalizeNotificationPrefs } from '../utils/localNotifications';
+} from '../utils/economyEngine.ts';
+import { normalizeNotificationPrefs } from '../utils/localNotifications.ts';
 import {
   CentralActionContext,
   CentralActionOutcome,
   CentralGameAction,
-} from './types';
+} from './types.ts';
 import {
   formatEarnedSummary,
   withBurnedEnergy,
   withBurnedStars,
   withEarnedEnergy,
   withEarnedStars,
-} from './economyHelpers';
+} from './economyHelpers.ts';
 
 function reject(prev: GameState, message?: string): CentralActionOutcome {
   return {

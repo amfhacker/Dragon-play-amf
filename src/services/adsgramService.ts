@@ -8,8 +8,8 @@ import {
   AdChainStatus,
   calculateAdChainTotals,
   getAdChainRewardSpec,
-} from '../data/adChainRewards';
-import { getOrBootstrapLegacyTelegramSession } from './legacyTelegramSession';
+} from '../data/adChainRewards.ts';
+import { getOrBootstrapLegacyTelegramSession } from './legacyTelegramSession.ts';
 
 export type { AdChainRewardSpec, AdChainSpeedupTier, AdChainStatus };
 export {

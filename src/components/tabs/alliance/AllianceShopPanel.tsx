@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Coins, Hammer } from 'lucide-react';
-import { ActiveBuffs, GameState, SquadTalentKey } from '../../../types/game';
+import { ActiveBuffs, GameState, SquadTalentKey } from '../../../types/game.ts';
 import {
   ALLIANCE_SHOP_CATALOG,
   AllianceShopOffer,
@@ -9,9 +9,9 @@ import {
   RelicForgeOffer,
   SQUAD_TALENT_CATALOG,
   getSquadTalentCost,
-} from '../../../utils/economyEngine';
-import { soundFX } from '../../../utils/sound';
-import { SectionCard } from '../../ui/SectionCard';
+} from '../../../utils/economyEngine.ts';
+import { soundFX } from '../../../utils/sound.ts';
+import { SectionCard } from '../../ui/SectionCard.tsx';
 
 interface AllianceShopPanelProps {
   state: GameState;

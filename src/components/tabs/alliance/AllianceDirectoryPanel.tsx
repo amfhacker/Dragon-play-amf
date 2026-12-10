@@ -14,11 +14,11 @@ import {
   AllianceVisibility,
   GameState,
   RealAllianceDirectoryItem,
-} from '../../../types/game';
-import { ALLIANCE_EMBLEM_CATALOG, createInitialJoinConditions } from '../../../utils/economyEngine';
-import { soundFX } from '../../../utils/sound';
-import { SectionCard, SectionHeader } from '../../ui/SectionCard';
-import { renderEmblemGlyph } from './AllianceHelpers';
+} from '../../../types/game.ts';
+import { ALLIANCE_EMBLEM_CATALOG, createInitialJoinConditions } from '../../../utils/economyEngine.ts';
+import { soundFX } from '../../../utils/sound.ts';
+import { SectionCard, SectionHeader } from '../../ui/SectionCard.tsx';
+import { renderEmblemGlyph } from './AllianceHelpers.tsx';
 
 interface AllianceDirectoryPanelProps {
   state: GameState;

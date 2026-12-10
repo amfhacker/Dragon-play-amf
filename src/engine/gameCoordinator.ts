@@ -1,14 +1,14 @@
-import { GameState } from '../types/game';
-import { syncDailyEconomyState } from '../utils/economyEngine';
-import { reduceAllianceAction } from './allianceActions';
-import { reduceDragonAction } from './dragonActions';
-import { reduceEggsAction } from './eggsActions';
-import { reduceTasksArenaAction } from './tasksArenaActions';
+import { GameState } from '../types/game.ts';
+import { syncDailyEconomyState } from '../utils/economyEngine.ts';
+import { reduceAllianceAction } from './allianceActions.ts';
+import { reduceDragonAction } from './dragonActions.ts';
+import { reduceEggsAction } from './eggsActions.ts';
+import { reduceTasksArenaAction } from './tasksArenaActions.ts';
 import {
   CentralActionContext,
   CentralActionOutcome,
   CentralGameAction,
-} from './types';
+} from './types.ts';
 
 function clampBalancesNonNegative(state: GameState): GameState {
   const safeCorn = Math.max(0, Math.round(state.corn));
@@ -73,7 +73,7 @@ export function evaluateCentralAction(
   return { nextState: safeState, receipt };
 }
 
-export type { CentralActionReceipt, CentralActionOutcome, CentralGameAction } from './types';
-export { evaluateDeadlineTick } from './tickEngine';
-export { loadSavedState, writeCompactedSave } from './storage';
-export { withEarnedEnergy, withBurnedEnergy, withEarnedStars, withBurnedStars } from './economyHelpers';
+export type { CentralActionReceipt, CentralActionOutcome, CentralGameAction } from './types.ts';
+export { evaluateDeadlineTick } from './tickEngine.ts';
+export { loadSavedState, writeCompactedSave } from './storage.ts';
+export { withEarnedEnergy, withBurnedEnergy, withEarnedStars, withBurnedStars } from './economyHelpers.ts';

@@ -13,7 +13,7 @@ import {
   AllianceEmblemId,
   AllianceMemberRole,
   DuckSkinId,
-} from '../../../types/game';
+} from '../../../types/game.ts';
 
 export const TREASURE_THRESHOLDS = [40, 100, 220, 420];
 

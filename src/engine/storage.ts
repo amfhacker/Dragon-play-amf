@@ -1,11 +1,11 @@
-import { Duck, EggItemType, GameState, GridCell, LuckyBreedingEgg } from '../types/game';
+import { Duck, EggItemType, GameState, GridCell, LuckyBreedingEgg } from '../types/game.ts';
 import {
   EGG_GRID_INITIAL_UNLOCKED,
   EGG_GRID_TOTAL_SLOTS,
   RARITY_STYLE,
   createInitialGameState,
   getFeedCost,
-} from '../data/gameData';
+} from '../data/gameData.ts';
 import {
   ECONOMY_LIMITS,
   clampCustomLevel,
@@ -26,10 +26,10 @@ import {
   normalizeDragonSlots,
   resolveDragonSize,
   syncDailyEconomyState,
-} from '../utils/economyEngine';
-import { getTelegramUser } from '../utils/telegram';
-import { createDefaultNotificationPrefs, normalizeNotificationPrefs } from '../utils/localNotifications';
-import { createFallbackStarterDragon, fillGridFromQueue } from './economyHelpers';
+} from '../utils/economyEngine.ts';
+import { getTelegramUser } from '../utils/telegram.ts';
+import { createDefaultNotificationPrefs, normalizeNotificationPrefs } from '../utils/localNotifications.ts';
+import { createFallbackStarterDragon, fillGridFromQueue } from './economyHelpers.ts';
 
 export const STORAGE_KEY = 'dragon_dmd_save_v1';
 
@@ -167,9 +167,9 @@ export function normalizeCloudGameState(state: GameState): GameState {
 }
 
 let transientPlayerId: string | null = null;
-let transientAlliances: import('../types/game').RealAllianceDirectoryItem[] = [];
-let transientAuctions: import('../types/game').DragonAuctionRecord[] = [];
-let transientAuctionMarkets: import('../types/game').AuctionMarketSnapshot[] = [];
+let transientAlliances: import('../types/game.ts').RealAllianceDirectoryItem[] = [];
+let transientAuctions: import('../types/game.ts').DragonAuctionRecord[] = [];
+let transientAuctionMarkets: import('../types/game.ts').AuctionMarketSnapshot[] = [];
 
 export function getOrCreateLocalPlayerId(): string {
   if (transientPlayerId) return transientPlayerId;
@@ -180,26 +180,26 @@ export function getOrCreateLocalPlayerId(): string {
   return transientPlayerId;
 }
 
-export function loadLocalAlliances(): import('../types/game').RealAllianceDirectoryItem[] {
+export function loadLocalAlliances(): import('../types/game.ts').RealAllianceDirectoryItem[] {
   return [...transientAlliances];
 }
 
-export function saveLocalAlliances(items: import('../types/game').RealAllianceDirectoryItem[]): void {
+export function saveLocalAlliances(items: import('../types/game.ts').RealAllianceDirectoryItem[]): void {
   transientAlliances = items.slice(0, 60);
 }
 
-export function loadLocalAuctions(): import('../types/game').DragonAuctionRecord[] {
+export function loadLocalAuctions(): import('../types/game.ts').DragonAuctionRecord[] {
   return [...transientAuctions];
 }
 
-export function saveLocalAuctions(items: import('../types/game').DragonAuctionRecord[]): void {
+export function saveLocalAuctions(items: import('../types/game.ts').DragonAuctionRecord[]): void {
   transientAuctions = items.slice(0, 60);
 }
 
-export function loadLocalAuctionMarkets(): import('../types/game').AuctionMarketSnapshot[] {
+export function loadLocalAuctionMarkets(): import('../types/game.ts').AuctionMarketSnapshot[] {
   return [...transientAuctionMarkets];
 }
 
-export function saveLocalAuctionMarkets(items: import('../types/game').AuctionMarketSnapshot[]): void {
+export function saveLocalAuctionMarkets(items: import('../types/game.ts').AuctionMarketSnapshot[]): void {
   transientAuctionMarkets = items.slice(0, 12);
 }

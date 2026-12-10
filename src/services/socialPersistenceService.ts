@@ -1,5 +1,5 @@
-import type { AuctionMarketSnapshot, DragonAuctionRecord, RealAllianceDirectoryItem } from '../types/game';
-import { getOrBootstrapLegacyTelegramSession } from './legacyTelegramSession';
+import type { AuctionMarketSnapshot, DragonAuctionRecord, RealAllianceDirectoryItem } from '../types/game.ts';
+import { getOrBootstrapLegacyTelegramSession } from './legacyTelegramSession.ts';
 
 export type SocialSnapshot = {
   auctions: DragonAuctionRecord[];

@@ -7,8 +7,8 @@ export {
   withBurnedEnergy,
   withEarnedStars,
   withBurnedStars,
-} from './gameCoordinator';
-export { fillGridFromQueue } from './economyHelpers';
+} from './gameCoordinator.ts';
+export { fillGridFromQueue } from './economyHelpers.ts';
 export {
   getOrCreateLocalPlayerId,
   loadLocalAlliances,
@@ -18,11 +18,11 @@ export {
   saveLocalAlliances,
   saveLocalAuctionMarkets,
   saveLocalAuctions,
-} from './storage';
+} from './storage.ts';
 export type {
   CentralActionReceipt,
   CentralActionOutcome,
   CentralGameAction,
   HapticKind,
   SoundEffectKind,
-} from './types';
+} from './types.ts';

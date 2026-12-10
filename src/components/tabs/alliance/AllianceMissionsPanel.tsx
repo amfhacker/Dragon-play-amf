@@ -7,8 +7,8 @@ import {
   SwarmDragonGearSlot,
   SwarmDragonState,
   SwarmDragonUpgradeKey,
-} from '../../../types/game';
-import { DUCK_AURA_CATALOG, DUCK_GEAR_CATALOG, RARITY_STYLE } from '../../../data/gameData';
+} from '../../../types/game.ts';
+import { DUCK_AURA_CATALOG, DUCK_GEAR_CATALOG, RARITY_STYLE } from '../../../data/gameData.ts';
 import {
   ALLIANCE_ACTIVITY_CHESTS,
   ALLIANCE_COOP_MISSIONS_CATALOG,
@@ -21,11 +21,11 @@ import {
   extractDragonTransferStats,
   getSwarmDragonGearUpgradeCost,
   getSwarmDragonUpgradeCost,
-} from '../../../utils/economyEngine';
-import { DragonIllustration } from '../../art/DuckArt';
-import { soundFX } from '../../../utils/sound';
-import { SectionCard } from '../../ui/SectionCard';
-import { SKIN_LABEL_AR } from './AllianceHelpers';
+} from '../../../utils/economyEngine.ts';
+import { DragonIllustration } from '../../art/DuckArt.tsx';
+import { soundFX } from '../../../utils/sound.ts';
+import { SectionCard } from '../../ui/SectionCard.tsx';
+import { SKIN_LABEL_AR } from './AllianceHelpers.tsx';
 
 interface AllianceMissionsPanelProps {
   state: GameState;

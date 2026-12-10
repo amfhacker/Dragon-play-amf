@@ -1,6 +1,6 @@
-import { getSupabaseBrowserClient } from './supabaseClient';
-import { getTelegramRawInitData } from '../utils/telegram';
-import { buildTelegramBootstrapRequest } from './telegramSessionRequest';
+import { getSupabaseBrowserClient } from './supabaseClient.ts';
+import { getTelegramRawInitData } from '../utils/telegram.ts';
+import { buildTelegramBootstrapRequest } from './telegramSessionRequest.ts';
 
 export interface TelegramBootstrapResult {
   ok: true;

@@ -5,16 +5,16 @@ import {
   AllianceLedger,
   AllianceTechId,
   GameState,
-} from '../../../types/game';
+} from '../../../types/game.ts';
 import {
   ALLIANCE_BLESSING_RESEARCH_MISSIONS,
   ALLIANCE_RESEARCH_CATALOG,
   formatDurationAr,
   getAllianceTechRequirements,
-} from '../../../utils/economyEngine';
-import { GodIllustration } from '../../art/DuckArt';
-import { soundFX } from '../../../utils/sound';
-import { SectionCard, SectionHeader } from '../../ui/SectionCard';
+} from '../../../utils/economyEngine.ts';
+import { GodIllustration } from '../../art/DuckArt.tsx';
+import { soundFX } from '../../../utils/sound.ts';
+import { SectionCard, SectionHeader } from '../../ui/SectionCard.tsx';
 
 interface AllianceResearchPanelProps {
   state: GameState;

@@ -1,10 +1,10 @@
-import { LocalNotificationCategory, LocalNotificationPrefs } from '../types/game';
+import { LocalNotificationCategory, LocalNotificationPrefs } from '../types/game.ts';
 import {
   isInsideTelegramWebApp,
   isTelegramAppActive,
   showTelegramPopup,
   triggerTelegramHaptic,
-} from './telegram';
+} from './telegram.ts';
 
 export type LocalNotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 

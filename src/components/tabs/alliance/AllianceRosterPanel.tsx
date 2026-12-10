@@ -22,7 +22,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { AllianceMemberRole, AllianceTechId, GameState } from '../../../types/game';
+import { AllianceMemberRole, AllianceTechId, GameState } from '../../../types/game.ts';
 
 const ROLE_WEIGHT: Record<AllianceMemberRole, number> = {
   MEMBER: 1,
@@ -30,18 +30,18 @@ const ROLE_WEIGHT: Record<AllianceMemberRole, number> = {
   DEPUTY: 3,
   LEADER: 4,
 };
-import { ACTIVE_SEASON, TREASURE_RACE_STEPS } from '../../../data/gameData';
+import { ACTIVE_SEASON, TREASURE_RACE_STEPS } from '../../../data/gameData.ts';
 import {
   ALLIANCE_BLESSING_RESEARCH_MISSIONS,
   ALLIANCE_ROLE_META,
   calculateAllianceDividendBreakdown,
   formatDurationAr,
-} from '../../../utils/economyEngine';
-import { GodIllustration, GoldIcon, StarIcon } from '../../art/DuckArt';
-import { soundFX } from '../../../utils/sound';
-import { shareViaTelegram } from '../../../utils/telegram';
-import { SectionCard } from '../../ui/SectionCard';
-import { SortedRosterMember, TREASURE_THRESHOLDS } from './AllianceHelpers';
+} from '../../../utils/economyEngine.ts';
+import { GodIllustration, GoldIcon, StarIcon } from '../../art/DuckArt.tsx';
+import { soundFX } from '../../../utils/sound.ts';
+import { shareViaTelegram } from '../../../utils/telegram.ts';
+import { SectionCard } from '../../ui/SectionCard.tsx';
+import { SortedRosterMember, TREASURE_THRESHOLDS } from './AllianceHelpers.tsx';
 
 interface AllianceRosterPanelProps {
   state: GameState;

@@ -14,14 +14,14 @@ import {
   SquadTalentKey,
   SwarmDragonGearSlot,
   SwarmDragonUpgradeKey,
-} from '../types/game';
+} from '../types/game.ts';
 import type {
   AllianceCoopMissionMeta,
   AllianceDonationKind,
   AllianceQuestMeta,
   AllianceShopOffer,
   RelicForgeOffer,
-} from '../utils/economyEngine';
+} from '../utils/economyEngine.ts';
 
 export type SoundEffectKind =
   | 'tapFeed'

@@ -1,6 +1,6 @@
-import type { ApiErrorPayload } from '../../types/api';
-import { createRequestId } from '../../services/requestId';
-import { getSupabaseBrowserClient } from '../../services/supabaseClient';
+import type { ApiErrorPayload } from '../../types/api.ts';
+import { createRequestId } from '../../services/requestId.ts';
+import { getSupabaseBrowserClient } from '../../services/supabaseClient.ts';
 
 export class V2ApiError extends Error {
   constructor(public readonly payload: ApiErrorPayload, public readonly status: number) {

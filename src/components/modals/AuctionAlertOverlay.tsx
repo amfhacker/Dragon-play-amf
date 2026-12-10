@@ -9,10 +9,10 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { AuctionSettlementPrompt, AuctionVisualAlert } from '../../types/game';
-import { RARITY_STYLE, formatCompactNumber } from '../../data/gameData';
-import { resolveDragonSize } from '../../utils/economyEngine';
-import { CornIcon, DragonIllustration, StarIcon } from '../art/DuckArt';
+import { AuctionSettlementPrompt, AuctionVisualAlert } from '../../types/game.ts';
+import { RARITY_STYLE, formatCompactNumber } from '../../data/gameData.ts';
+import { resolveDragonSize } from '../../utils/economyEngine.ts';
+import { CornIcon, DragonIllustration, StarIcon } from '../art/DuckArt.tsx';
 
 interface AuctionAlertOverlayProps {
   visualAlert: AuctionVisualAlert | null;

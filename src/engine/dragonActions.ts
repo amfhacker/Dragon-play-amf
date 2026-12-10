@@ -1,4 +1,4 @@
-import { BreedingSpeedupTier, Duck, DuckSkinId, GameState, LuckyBreedingEgg, Rarity } from '../types/game';
+import { BreedingSpeedupTier, Duck, DuckSkinId, GameState, LuckyBreedingEgg, Rarity } from '../types/game.ts';
 import {
   RARITY_ORDER,
   RARITY_STYLE,
@@ -8,7 +8,7 @@ import {
   getDragonSlotMeta,
   getDragonVaultDmdPrice,
   getFeedCost,
-} from '../data/gameData';
+} from '../data/gameData.ts';
 import {
   BREEDING_SPEEDUP_MS,
   ECONOMY_LIMITS,
@@ -29,19 +29,19 @@ import {
   isDragonSlotLocked,
   normalizeDragonSlots,
   resolveDragonSize,
-} from '../utils/economyEngine';
+} from '../utils/economyEngine.ts';
 import {
   CentralActionContext,
   CentralActionOutcome,
   CentralGameAction,
-} from './types';
+} from './types.ts';
 import {
   createFallbackStarterDragon,
   withBurnedEnergy,
   withBurnedStars,
   withEarnedEnergy,
   withEarnedStars,
-} from './economyHelpers';
+} from './economyHelpers.ts';
 
 function reject(prev: GameState, message?: string): CentralActionOutcome {
   return {

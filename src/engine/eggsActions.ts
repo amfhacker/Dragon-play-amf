@@ -1,23 +1,23 @@
-import { EggItemType, GameState } from '../types/game';
+import { EggItemType, GameState } from '../types/game.ts';
 import {
   ACTIVE_SEASON,
   EGG_ITEM_META,
   LIVE_EVENTS_REGISTRY,
   createRandomGodOrder,
   rollSupplyChestDrops,
-} from '../data/gameData';
+} from '../data/gameData.ts';
 import {
   ECONOMY_LIMITS,
   createInitialCoopProgress,
   getEggSellReward,
   resolveEventModifiers,
-} from '../utils/economyEngine';
+} from '../utils/economyEngine.ts';
 import {
   CentralActionContext,
   CentralActionOutcome,
   CentralGameAction,
-} from './types';
-import { withBurnedEnergy, withBurnedStars, withEarnedEnergy } from './economyHelpers';
+} from './types.ts';
+import { withBurnedEnergy, withBurnedStars, withEarnedEnergy } from './economyHelpers.ts';
 
 function reject(prev: GameState, message?: string): CentralActionOutcome {
   return {

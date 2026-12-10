@@ -1,7 +1,7 @@
 import React, { useId } from 'react';
-import { DuckAuraId, DuckGearId, DuckSkinId, EggItemType, GodPatronId, Rarity } from '../../types/game';
-import { getDragonArtworkUrl } from '../../data/gameData';
-import { clampCustomLevel, getStarTierMeta } from '../../utils/economyEngine';
+import { DuckAuraId, DuckGearId, DuckSkinId, EggItemType, GodPatronId, Rarity } from '../../types/game.ts';
+import { getDragonArtworkUrl } from '../../data/gameData.ts';
+import { clampCustomLevel, getStarTierMeta } from '../../utils/economyEngine.ts';
 
 // Energy Grain / Crystal Icon (الطاقة / الحبوب الطاقية)
 export const CornIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => {

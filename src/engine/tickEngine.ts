@@ -1,5 +1,5 @@
-import { GameState, LuckyBreedingEgg } from '../types/game';
-import { WEEKEND_EVENTS, getFeedCost } from '../data/gameData';
+import { GameState, LuckyBreedingEgg } from '../types/game.ts';
+import { WEEKEND_EVENTS, getFeedCost } from '../data/gameData.ts';
 import {
   ALLIANCE_RESEARCH_CATALOG,
   appendAllianceLog,
@@ -10,8 +10,8 @@ import {
   getLocalDateKey,
   getPlayerTier,
   syncDailyEconomyState,
-} from '../utils/economyEngine';
-import { applyAllianceXpAndLevelNotification } from './economyHelpers';
+} from '../utils/economyEngine.ts';
+import { applyAllianceXpAndLevelNotification } from './economyHelpers.ts';
 
 /**
  * Pure 5-second deadline watcher:

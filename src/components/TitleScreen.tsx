@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Volume2, VolumeX, Play, ShieldCheck, UserCheck } from 'lucide-react';
-import { DragonIllustration, CornIcon, StarIcon, DmdIcon } from './art/DuckArt';
-import { SanctuaryBackdrop } from './art/SceneBackdrops';
-import { soundFX } from '../utils/sound';
+import { DragonIllustration, CornIcon, StarIcon, DmdIcon } from './art/DuckArt.tsx';
+import { SanctuaryBackdrop } from './art/SceneBackdrops.tsx';
+import { soundFX } from '../utils/sound.ts';
 
 interface TitleScreenProps {
   username: string;

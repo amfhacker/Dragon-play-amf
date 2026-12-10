@@ -14,24 +14,24 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { CompetitionParticipantEntry, GameState, LocalNotificationPrefs } from '../../types/game';
+import { CompetitionParticipantEntry, GameState, LocalNotificationPrefs } from '../../types/game.ts';
 import {
   ACTIVE_SEASON,
   BATTLE_PASS_LEVELS,
   DAILY_PASS_REWARDS,
   TOURNAMENT_MILESTONES,
   formatTimer,
-} from '../../data/gameData';
+} from '../../data/gameData.ts';
 import {
   GodIllustration,
   ItemIcon,
   StarIcon,
-} from '../art/DuckArt';
-import { soundFX } from '../../utils/sound';
+} from '../art/DuckArt.tsx';
+import { soundFX } from '../../utils/sound.ts';
 import {
   getDailyBurnRatio,
-} from '../../utils/economyEngine';
-import { SectionCard } from '../ui/SectionCard';
+} from '../../utils/economyEngine.ts';
+import { SectionCard } from '../ui/SectionCard.tsx';
 
 export type ActiveModal =
   | null

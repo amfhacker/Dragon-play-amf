@@ -1,5 +1,5 @@
-import { v2Request } from '../../services/v2ApiClient';
-import { createRequestId } from '../../../services/requestId';
+import { v2Request } from '../../services/v2ApiClient.ts';
+import { createRequestId } from '../../../services/requestId.ts';
 
 export interface V2OperationResponse {
   operationId: string;

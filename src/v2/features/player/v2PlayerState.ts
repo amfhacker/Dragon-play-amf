@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { v2Request, V2ApiError } from '../../services/v2ApiClient';
+import { v2Request, V2ApiError } from '../../services/v2ApiClient.ts';
 
 export interface V2PlayerProfile {
   id: string;

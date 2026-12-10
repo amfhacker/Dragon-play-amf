@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Shield,
 } from 'lucide-react';
-import { Duck, DuckSkinId, GameState, PlayerLeaderboardEntry } from '../../types/game';
+import { Duck, DuckSkinId, GameState, PlayerLeaderboardEntry } from '../../types/game.ts';
 import {
   DUCK_SKILLS,
   LEAGUE_TIERS,
@@ -19,13 +19,13 @@ import {
   WEEKEND_EVENTS,
   getDuckCombatStats,
   getLeagueMeta,
-} from '../../data/gameData';
-import { ECONOMY_LIMITS, getArenaEntryCost, resolveEventModifiers } from '../../utils/economyEngine';
-import { triggerTelegramHaptic } from '../../utils/telegram';
-import { CornIcon, DragonIllustration, StarIcon } from '../art/DuckArt';
-import { ColosseumBackdrop } from '../art/SceneBackdrops';
-import { ArenaVfxCanvas, ArenaVfxHandle } from '../art/ArenaVfxCanvas';
-import { soundFX } from '../../utils/sound';
+} from '../../data/gameData.ts';
+import { ECONOMY_LIMITS, getArenaEntryCost, resolveEventModifiers } from '../../utils/economyEngine.ts';
+import { triggerTelegramHaptic } from '../../utils/telegram.ts';
+import { CornIcon, DragonIllustration, StarIcon } from '../art/DuckArt.tsx';
+import { ColosseumBackdrop } from '../art/SceneBackdrops.tsx';
+import { ArenaVfxCanvas, ArenaVfxHandle } from '../art/ArenaVfxCanvas.tsx';
+import { soundFX } from '../../utils/sound.ts';
 
 interface ArenaTabProps {
   state: GameState;

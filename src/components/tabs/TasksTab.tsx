@@ -8,7 +8,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
-import { AchievementRegistryItem, DuckSkinId, GameState, MainTab, PlayerLeaderboardEntry } from '../../types/game';
+import { AchievementRegistryItem, DuckSkinId, GameState, MainTab, PlayerLeaderboardEntry } from '../../types/game.ts';
 import {
   ACHIEVEMENTS_REGISTRY,
   HEART_MILESTONES_REGISTRY,
@@ -17,18 +17,18 @@ import {
   SKIN_CATALOG,
   SOCIAL_TASKS_REGISTRY,
   WHEEL_REWARDS_REGISTRY,
-} from '../../data/gameData';
-import { DuckIllustration, GodIllustration, ItemIcon, StarIcon } from '../art/DuckArt';
-import { soundFX } from '../../utils/sound';
+} from '../../data/gameData.ts';
+import { DuckIllustration, GodIllustration, ItemIcon, StarIcon } from '../art/DuckArt.tsx';
+import { soundFX } from '../../utils/sound.ts';
 import {
   ECONOMY_LIMITS,
   getInstantSummonStarCost,
   getPlayerTier,
   getTraderDealStarCost,
-} from '../../utils/economyEngine';
-import { openExternalLink, shareViaTelegram, triggerTelegramHaptic } from '../../utils/telegram';
-import { AdChainCarousel } from '../ads/AdChainCarousel';
-import { AdChainSnapshot } from '../../services/adsgramService';
+} from '../../utils/economyEngine.ts';
+import { openExternalLink, shareViaTelegram, triggerTelegramHaptic } from '../../utils/telegram.ts';
+import { AdChainCarousel } from '../ads/AdChainCarousel.tsx';
+import { AdChainSnapshot } from '../../services/adsgramService.ts';
 
 interface TasksTabProps {
   state: GameState;

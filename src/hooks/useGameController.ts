@@ -27,8 +27,8 @@ import {
   SquadTalentKey,
   SwarmDragonGearSlot,
   SwarmDragonUpgradeKey,
-} from '../types/game';
-import { RARITY_STYLE, WEEKEND_EVENTS, getFeedCost } from '../data/gameData';
+} from '../types/game.ts';
+import { RARITY_STYLE, WEEKEND_EVENTS, getFeedCost } from '../data/gameData.ts';
 import {
   ALLIANCE_DONATION_TIERS,
   AUCTION_FORBIDDEN_RARITY_MESSAGE,
@@ -61,7 +61,7 @@ import {
   isDragonSlotLocked,
   normalizeDragonSlots,
   resolveDragonSize,
-} from '../utils/economyEngine';
+} from '../utils/economyEngine.ts';
 import {
   buildTelegramAuctionDeepLink,
   getTelegramLaunchTarget,
@@ -71,10 +71,10 @@ import {
   shareViaTelegram,
   subscribeTelegramLifecycle,
   triggerTelegramHaptic,
-} from '../utils/telegram';
-import { bootstrapLegacyTelegramSession, LegacyTelegramSessionError } from '../services/legacyTelegramSession';
-import { getLegacyPlayerStateApiService } from '../services/legacyPlayerStateApiService';
-import { getSocialPersistenceService, type SocialSnapshot } from '../services/socialPersistenceService';
+} from '../utils/telegram.ts';
+import { bootstrapLegacyTelegramSession, LegacyTelegramSessionError } from '../services/legacyTelegramSession.ts';
+import { getLegacyPlayerStateApiService } from '../services/legacyPlayerStateApiService.ts';
+import { getSocialPersistenceService, type SocialSnapshot } from '../services/socialPersistenceService.ts';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -88,8 +88,8 @@ import {
   scheduleLocalNotification,
   sendLocalNotification,
   subscribeNotificationNavigation,
-} from '../utils/localNotifications';
-import { soundFX } from '../utils/sound';
+} from '../utils/localNotifications.ts';
+import { soundFX } from '../utils/sound.ts';
 import {
   CentralActionReceipt,
   CentralGameAction,
@@ -111,13 +111,13 @@ import {
   withEarnedEnergy,
   withEarnedStars,
   writeCompactedSave,
-} from '../engine';
+} from '../engine/index.ts';
 import {
   AdChainSnapshot,
   claimSequentialAdReward,
   fetchAdChainState,
   watchSequentialAd,
-} from '../services/adsgramService';
+} from '../services/adsgramService.ts';
 
 function buildDefaultAuctionMarkets(nowMs = Date.now()): AuctionMarketSnapshot[] {
   const keys: Array<'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY'> = [
