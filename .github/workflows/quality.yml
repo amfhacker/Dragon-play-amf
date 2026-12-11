@@ -1,0 +1,44 @@
+name: Quality checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - release/v2-foundation
+      - 'feat/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Build production app
+        run: npm run build
+
+      - name: Build V2 app
+        run: npm run build:v2
