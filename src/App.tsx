@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import {
   CheckSquare,
   Crown,
@@ -17,16 +17,17 @@ import { getTelegramUser, triggerTelegramHaptic } from './utils/telegram.ts';
 import { soundFX } from './utils/sound.ts';
 import { CornIcon, StarIcon } from './components/art/DuckArt.tsx';
 import { TitleScreen } from './components/TitleScreen.tsx';
-import { DucksTab } from './components/tabs/DucksTab.tsx';
-import { EggsTab } from './components/tabs/EggsTab.tsx';
-import { ArenaTab } from './components/tabs/ArenaTab.tsx';
-import { GodsTab } from './components/tabs/GodsTab.tsx';
-import { TasksTab } from './components/tabs/TasksTab.tsx';
-import { MarketTab } from './components/tabs/MarketTab.tsx';
 import { AuctionAlertOverlay } from './components/modals/AuctionAlertOverlay.tsx';
-import { GameModals } from './components/modals/GameModals.tsx';
-import { RankingsModal } from './components/modals/RankingsModal.tsx';
 import { useGameController } from './hooks/useGameController.ts';
+
+const DucksTab = lazy(() => import('./components/tabs/DucksTab.tsx').then((module) => ({ default: module.DucksTab })));
+const EggsTab = lazy(() => import('./components/tabs/EggsTab.tsx').then((module) => ({ default: module.EggsTab })));
+const ArenaTab = lazy(() => import('./components/tabs/ArenaTab.tsx').then((module) => ({ default: module.ArenaTab })));
+const GodsTab = lazy(() => import('./components/tabs/GodsTab.tsx').then((module) => ({ default: module.GodsTab })));
+const TasksTab = lazy(() => import('./components/tabs/TasksTab.tsx').then((module) => ({ default: module.TasksTab })));
+const MarketTab = lazy(() => import('./components/tabs/MarketTab.tsx').then((module) => ({ default: module.MarketTab })));
+const GameModals = lazy(() => import('./components/modals/GameModals.tsx').then((module) => ({ default: module.GameModals })));
+const RankingsModal = lazy(() => import('./components/modals/RankingsModal.tsx').then((module) => ({ default: module.RankingsModal })));
 
 export function App() {
   const {
@@ -320,6 +321,7 @@ export function App() {
 
       {/* Main Viewport */}
       <main className="flex-1 min-h-0 overflow-hidden relative">
+        <Suspense fallback={<div className="h-full w-full flex items-center justify-center text-sm font-bold text-slate-400" role="status">جارٍ تحميل القسم…</div>}>
         {activeTab === 'DUCKS' && (
           <DucksTab
             state={state}
@@ -497,6 +499,7 @@ export function App() {
             auctionPreselect={marketPreselect}
           />
         )}
+        </Suspense>
 
         {toast && (
           <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-2xl bg-slate-900/95 border border-amber-400/60 text-amber-200 text-xs font-extrabold shadow-2xl text-center max-w-[90vw]">
@@ -554,49 +557,57 @@ export function App() {
         })}
       </nav>
 
-      <GameModals
-        modal={modal}
-        passInitialTab={passInitialTab}
-        state={state}
-        competitionParticipants={competitionParticipants}
-        currentUid={effectiveCurrentUid}
-        onClose={() => setModal(null)}
-        onClaimTournamentMilestone={handleClaimTournamentMilestone}
-        onClaimDailyPassDay={handleClaimDailyPassDay}
-        onUnlockBattlePassPremium={handleUnlockBattlePassPremium}
-        onClaimBattlePassReward={handleClaimBattlePassReward}
-        onToggleWalletConnect={handleToggleWalletConnect}
-        onToggleMute={handleToggleMute}
-        onToggleHaptics={handleToggleHaptics}
-        onToggleDragonMotion={handleToggleDragonMotion}
-        onBackToTitle={() => {
-          setModal(null);
-          setScreen('TITLE');
-        }}
-        isTelegramVerified={tgVerified || Boolean(getTelegramUser())}
-        localNotifPermission={localNotifPermission}
-        onRequestNotificationPermission={handleRequestNotificationPermission}
-        onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
-        onSendTestNotification={handleSendTestNotification}
-      />
+      {modal && modal !== 'RANKINGS' && (
+        <Suspense fallback={null}>
+          <GameModals
+            modal={modal}
+            passInitialTab={passInitialTab}
+            state={state}
+            competitionParticipants={competitionParticipants}
+            currentUid={effectiveCurrentUid}
+            onClose={() => setModal(null)}
+            onClaimTournamentMilestone={handleClaimTournamentMilestone}
+            onClaimDailyPassDay={handleClaimDailyPassDay}
+            onUnlockBattlePassPremium={handleUnlockBattlePassPremium}
+            onClaimBattlePassReward={handleClaimBattlePassReward}
+            onToggleWalletConnect={handleToggleWalletConnect}
+            onToggleMute={handleToggleMute}
+            onToggleHaptics={handleToggleHaptics}
+            onToggleDragonMotion={handleToggleDragonMotion}
+            onBackToTitle={() => {
+              setModal(null);
+              setScreen('TITLE');
+            }}
+            isTelegramVerified={tgVerified || Boolean(getTelegramUser())}
+            localNotifPermission={localNotifPermission}
+            onRequestNotificationPermission={handleRequestNotificationPermission}
+            onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
+            onSendTestNotification={handleSendTestNotification}
+          />
+        </Suspense>
+      )}
 
-      <RankingsModal
-        open={modal === 'RANKINGS'}
-        onClose={() => setModal(null)}
-        state={state}
-        leaderboardPlayers={leaderboardPlayers}
-        allianceDirectory={allianceDirectory}
-        competitionParticipants={competitionParticipants}
-        feedChallenges={feedChallenges}
-        competitionMeta={competitionMeta}
-        currentUid={effectiveCurrentUid}
-        onRefreshAlliances={handleRefreshAlliances}
-        onOpenTournament={() => setModal('TOURNAMENT')}
-        onOpenAlliancesTab={() => {
-          setGodsInitialSubTab('GODS');
-          setActiveTab('GODS');
-        }}
-      />
+      {modal === 'RANKINGS' && (
+        <Suspense fallback={null}>
+          <RankingsModal
+            open
+            onClose={() => setModal(null)}
+            state={state}
+            leaderboardPlayers={leaderboardPlayers}
+            allianceDirectory={allianceDirectory}
+            competitionParticipants={competitionParticipants}
+            feedChallenges={feedChallenges}
+            competitionMeta={competitionMeta}
+            currentUid={effectiveCurrentUid}
+            onRefreshAlliances={handleRefreshAlliances}
+            onOpenTournament={() => setModal('TOURNAMENT')}
+            onOpenAlliancesTab={() => {
+              setGodsInitialSubTab('GODS');
+              setActiveTab('GODS');
+            }}
+          />
+        </Suspense>
+      )}
 
       <AuctionAlertOverlay
         visualAlert={auctionVisualAlert}
