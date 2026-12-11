@@ -48,10 +48,16 @@ Supabase's current official backup guidance says downloadable managed database b
 
 This execution environment has no `pg_dump`, `psql`, or Supabase CLI, and no direct PostgreSQL connection string/password is configured. The available Supabase API key is not a database password. Therefore a full data dump has **not** been created or validated. GitHub is public, so do not use the game repository as a cleartext player-data archive. Before any operation that changes or migrates player data, obtain a real logical/managed backup in a private, access-controlled off-site location and perform a restore test. Schema and rollback scripts may be versioned here; player data may not.
 
+## Verified-player transfer assessment — 2026-12-12
+
+At the user's explicit direction, the transfer was assessed without creating a backup. Read-only checks found 2 Telegram-verified profiles; both already have complete manifests, all 8 expected state sections, valid snapshots accepted by the current Legacy load-handler contract, and matching wallet/dragon summaries. The database contains 9 dragons, 22 inventory rows, 10 player-mission rows, and 0 rows in the legacy `player_saves` table. No verified profile was incomplete. The new relational/manifest state is therefore already populated for these players; there was no old `player_saves` row left to copy, and no DML or DDL was needed or executed. These are aggregate counts only; no Telegram IDs or player payloads are recorded here.
+
+This verifies the production data's compatibility with the current branch's load contract, not that the branch has been deployed to Vercel Production. Production deployment remains unchanged and requires its own release decision.
+
 ## Recovery gates for the next changes
 
 1. Reconcile each historical migration's SQL body with the deployed schema and restore the exact guarded-save implementation before treating a fresh database rebuild as reproducible. Migration filenames are already aligned; do not rewrite the remote ledger.
-2. Secure and verify an off-site logical backup before any production DDL or data-transforming change. Keep keys, database URLs, and player exports out of this public repository.
+2. The user explicitly waived a backup for the requested player-data transfer on 2026-12-12. No transfer write was needed after the read-only checks above. Keep keys, database URLs, and player exports out of this public repository; warn about the absence of a recovery copy before any future data-changing operation.
 3. Design each schema change as a small additive migration with explicit constraints, RLS/grants, and a reviewed compensating rollback. Test it against isolated Postgres before production where possible; do not apply a migration whose expected existing schema has not been checked.
 4. Apply only after verifying the exact project ref, migration contents, pre/post table/function/policy state, and the backup's restore path. Verify the migration ledger and application integration afterward.
 5. Keep Vercel Production on its existing deployment until the complete release gates in the foundational plan pass.
