@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const migration = readFileSync(
-  join(process.cwd(), 'supabase/migrations/202612040004_relational_game_schema.sql'),
+  join(process.cwd(), 'supabase/migrations/20261204171219_relational_game_schema.sql'),
   'utf8',
 );
 

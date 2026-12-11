@@ -13,7 +13,7 @@ test('Telegram bootstrap initializes only the relational player wallet', () => {
 });
 
 test('legacy wallets table has an explicit removal migration', () => {
-  const migration = read('supabase/migrations/202612060001_drop_legacy_wallets.sql');
+  const migration = read('supabase/migrations/20261205211633_drop_legacy_wallets.sql');
   assert.match(migration, /drop\s+table\s+if\s+exists\s+public\.wallets/i);
 });
 

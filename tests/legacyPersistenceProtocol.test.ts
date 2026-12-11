@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInitialGameState } from '../src/data/gameData.ts';
 import { isCompleteLegacySnapshot, normalizeManifestVersion } from '../server/legacyPlayerStateHandlers.ts';
@@ -97,8 +97,29 @@ test('Legacy API refuses a different profile id even if a session exists', async
   assert.equal(called, false);
 });
 
+test('root migration versions match the observed production ledger', () => {
+  const expected = [
+    '20261201213348', '20261202000515', '20261202001052', '20261204171219',
+    '20261204173806', '20261204180212', '20261205211633', '20261205211756',
+    '20261210003320', '20261210004233', '20261211000018',
+  ].sort();
+  const actual = readdirSync(join(root, 'supabase/migrations'))
+    .filter((name) => /^\d{14}_.*\.sql$/.test(name))
+    .map((name) => name.slice(0, 14))
+    .sort();
+  assert.deepEqual(actual, expected);
+});
+
+test('guarded-save migration validates outer payload types and delegates to the implementation', () => {
+  const sql = read('supabase/migrations/20261210004233_telegram_player_state_guarded_save.sql');
+  assert.match(sql, /rename to save_legacy_player_state_atomic_impl/i);
+  assert.match(sql, /jsonb_typeof\(p_snapshot->'ducks'\) is distinct from 'array'/i);
+  assert.match(sql, /return public\.save_legacy_player_state_atomic_impl\(/i);
+  assert.match(sql, /grant execute on function public\.save_legacy_player_state_atomic\([\s\S]*?to service_role/i);
+});
+
 test('atomic SQL serializes same-player saves and writes snapshot, relational rows and manifest in one RPC', () => {
-  const sql = read('supabase/migrations/202612100001_telegram_player_state_atomic.sql');
+  const sql = read('supabase/migrations/20261210003320_telegram_player_state_atomic.sql');
   assert.match(sql, /pg_advisory_xact_lock\(hashtextextended\(p_player_id::text, 0\)\)/);
   assert.match(sql, /p_expected_version <> v_current_version/);
   assert.match(sql, /insert into public\.player_state_manifests[\s\S]*?p_snapshot/);
@@ -108,7 +129,7 @@ test('atomic SQL serializes same-player saves and writes snapshot, relational ro
 });
 
 test('existing incomplete profiles are marked incomplete and cannot be initialized by a later partial save', () => {
-  const sql = read('supabase/migrations/202612100001_telegram_player_state_atomic.sql');
+  const sql = read('supabase/migrations/20261210003320_telegram_player_state_atomic.sql');
   assert.match(sql, /count\(s\.section_key\) = 8/);
   assert.match(sql, /if not v_manifest\.complete or v_manifest\.section_count <> 8 then/);
   assert.match(sql, /return jsonb_build_object\('kind', 'incomplete'/);
@@ -119,7 +140,7 @@ test('existing incomplete profiles are marked incomplete and cannot be initializ
 });
 
 test('Telegram profile resolution prefers existing Telegram profile and creates new profile only after Auth validation', () => {
-  const sql = read('supabase/migrations/202612100001_telegram_player_state_atomic.sql');
+  const sql = read('supabase/migrations/20261210003320_telegram_player_state_atomic.sql');
   const existingCheck = sql.indexOf('where telegram_user_id = p_telegram_user_id');
   const createCheck = sql.indexOf('if p_auth_user_id is null then');
   assert.ok(existingCheck >= 0 && existingCheck < createCheck);

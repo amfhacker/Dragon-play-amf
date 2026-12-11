@@ -2,18 +2,18 @@
 
 يستخدم المشروع الآن الحفظ العلائقي كمصدر الحالة الدائم. يحتفظ جدول
 `player_saves` بالهوية وإصدار الحالة ووقت التحديث فقط؛ وقد أُزيل العمود
-`game_state` نهائيًا في migration `202612040006_player_state_sections.sql`.
+`game_state` نهائيًا في migration `20261204180212_player_state_sections.sql`.
 
 تُحفظ الحالة في ثمانية أقسام مستقلة داخل `player_state_sections`:
 `profile`, `eggs`, `content`, `market`, `alliance`, `competition`, `stats`,
 و`settings`. أما العملات والتنانين والمخزون والمهام فتُحفظ في جداولها
 المتخصصة، ويعيد التطبيق تركيب `GameState` عند التحميل.
 
-تم تطبيق migrations `202612040004_relational_game_schema.sql` و
-`202612040005_seed_daily_missions.sql` و
-`202612040006_player_state_sections.sql` و
-`202612060001_drop_legacy_wallets.sql` و
-`202612060002_player_social_state.sql` على مشروع `dragon-play-amf`. وهي
+تم تطبيق migrations `20261204171219_relational_game_schema.sql` و
+`20261204173806_seed_daily_missions.sql` و
+`20261204180212_player_state_sections.sql` و
+`20261205211633_drop_legacy_wallets.sql` و
+`20261205211756_player_social_state.sql` على مشروع `dragon-play-amf`. وهي
 تنشئ أو تهيئ:
 
 - `player_wallets` للعملات الخمس فقط: `corn`, `stars`, `amf`, `alliance_coins`, `medals`.

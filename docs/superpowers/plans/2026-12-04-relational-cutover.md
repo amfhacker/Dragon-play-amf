@@ -10,7 +10,7 @@
 
 ## مراحل التنفيذ
 
-- [x] إنشاء الجداول والقيود وRLS في `202612040004_relational_game_schema.sql`.
+- [x] إنشاء الجداول والقيود وRLS في `20261204171219_relational_game_schema.sql`.
 - [x] إضافة محوّل اختباري للعملات والتنانين والمخزون في `src/services/relationalGameState.ts`.
 - [ ] إضافة repository علائقي لمحفظة اللاعب والتنانين والمخزون مع upsert/delete reconciliation.
 - [ ] نقل تحميل هذه النطاقات إلى bootstrap مع اختبار استرجاع من صفوف Supabase.

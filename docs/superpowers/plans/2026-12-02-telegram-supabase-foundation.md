@@ -61,7 +61,7 @@
 ### Task 3: Supabase foundation migration
 
 **Files:**
-- Create: `supabase/migrations/202612020001_foundation.sql`
+- Create: `supabase/migrations/20261201213348_foundation.sql`
 - Create: `supabase/README.md`
 
 **Interfaces:**

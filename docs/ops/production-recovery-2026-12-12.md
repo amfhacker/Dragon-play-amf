@@ -36,11 +36,11 @@ To restore the code branch pointer, check out the tag or reset the release branc
 
 Supabase reported 2 profile rows, 2 wallet rows, 9 dragon rows, and 16 player-state-section rows at inspection time. These are aggregate counts only; this file contains no player data.
 
-## Drift that must be resolved before another migration
+## Migration source alignment still required before another migration
 
-The repository's migration filenames do not use the exact applied version identifiers shown above. The production-only migration `20261210004233 / telegram_player_state_guarded_save` has no matching migration file in the tracked repository. The profile hardening migration is tracked locally as `202612110001_profile_identity_hardening.sql`, while production records `20261211000018`. Earlier base migrations also have differing local/applied versions. Do not run `supabase db push`, replay the migration directory, or infer equivalence from migration names until the applied SQL is reconstructed, reviewed, and aligned with Git.
+The tracked root migration filenames now use the exact version identifiers in the production ledger above, and a source file exists for `20261210004233 / telegram_player_state_guarded_save`. This is **identifier alignment only**, not proof that every historical local SQL body is byte-for-byte the SQL previously applied in production. A comparison of whitespace-normalized function bodies found that the local `telegram_player_state_atomic` save function differs from the live `save_legacy_player_state_atomic_impl`; therefore the checked-in guarded-save reconstruction is not yet sufficient to certify a clean database rebuild. Do not run `supabase db push`, replay the migration directory, or apply this reconstructed migration until the implementation body and the rest of the historical SQL have been reconciled against production.
 
-The live save RPCs are `public.save_legacy_player_state_atomic` and `public.save_legacy_player_state_atomic_impl`; the public RPC validates outer arguments and delegates to the implementation. The applied guarded-save migration should be restored to version control before changing this path.
+The live public RPC validates outer argument types and delegates to `public.save_legacy_player_state_atomic_impl`. Its wrapper definition was read from production and recorded in the reconstructed migration, but the implementation's body is not yet source-equivalent to the local pre-guard migration. The file is a recovery aid, not an authorization or instruction to execute DDL.
 
 ## Database data backup limitation
 
@@ -50,8 +50,8 @@ This execution environment has no `pg_dump`, `psql`, or Supabase CLI, and no dir
 
 ## Recovery gates for the next changes
 
-1. Reconstruct and commit the exact guarded-save migration from the live function definition, then reconcile all applied migration version IDs with the repository without rewriting remote history.
-2. Secure and verify an off-site logical backup before destructive or data-transforming changes. Keep keys, database URLs, and player exports out of this public repository.
+1. Reconcile each historical migration's SQL body with the deployed schema and restore the exact guarded-save implementation before treating a fresh database rebuild as reproducible. Migration filenames are already aligned; do not rewrite the remote ledger.
+2. Secure and verify an off-site logical backup before any production DDL or data-transforming change. Keep keys, database URLs, and player exports out of this public repository.
 3. Design each schema change as a small additive migration with explicit constraints, RLS/grants, and a reviewed compensating rollback. Test it against isolated Postgres before production where possible; do not apply a migration whose expected existing schema has not been checked.
 4. Apply only after verifying the exact project ref, migration contents, pre/post table/function/policy state, and the backup's restore path. Verify the migration ledger and application integration afterward.
 5. Keep Vercel Production on its existing deployment until the complete release gates in the foundational plan pass.
