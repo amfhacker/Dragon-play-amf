@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Crown, Flame, RefreshCw, Shield, Trophy, Users, X } from 'lucide-react';
 import {
-  CompetitionParticipantEntry,
   GameState,
   PlayerLeaderboardEntry,
   RealAllianceDirectoryItem,
@@ -10,7 +9,6 @@ import {
   LIVE_EVENTS_REGISTRY,
   formatCompactNumber,
   formatTimer,
-  getDuckCombatStats,
   getLeagueMeta,
 } from '../../data/gameData.ts';
 import { soundFX } from '../../utils/sound.ts';
@@ -22,8 +20,8 @@ interface RankingsModalProps {
   state: GameState;
   leaderboardPlayers: PlayerLeaderboardEntry[];
   allianceDirectory: RealAllianceDirectoryItem[];
-  competitionParticipants: CompetitionParticipantEntry[];
-  feedChallenges: PlayerLeaderboardEntry[];
+  sharedLeaderboardStatus: 'idle' | 'loading' | 'ready' | 'error';
+  onRefreshLeaderboard?: () => void;
   competitionMeta: {
     cycleNumber: number;
     endsAt: number;
@@ -42,8 +40,8 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
   state,
   leaderboardPlayers,
   allianceDirectory,
-  competitionParticipants,
-  feedChallenges,
+  sharedLeaderboardStatus,
+  onRefreshLeaderboard,
   competitionMeta,
   currentUid,
   onRefreshAlliances,
@@ -62,51 +60,17 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
     LIVE_EVENTS_REGISTRY[competitionMeta.activeEventIndex % LIVE_EVENTS_REGISTRY.length] ??
     LIVE_EVENTS_REGISTRY[0];
 
-  const selfPowerRating = useMemo(() => {
-    const lead = state.ducks[state.activeDuckIndex] ?? state.ducks[0];
-    if (!lead) return 0;
-    return getDuckCombatStats(
-      lead,
-      state.AMF,
-      state.pack.joined,
-      state.pack.power,
-      state.pack.talents,
-      state.activeBuffs
-    ).totalPowerScore;
-  }, [state]);
-
   const realPlayers = useMemo(() => {
-    const list: Array<PlayerLeaderboardEntry & { isYou: boolean }> = leaderboardPlayers.map((p) => ({
+    const list: Array<PlayerLeaderboardEntry & { isYou: boolean }> = (sharedLeaderboardStatus === 'ready' ? leaderboardPlayers : []).map((p) => ({
       ...p,
       isYou: Boolean(currentUid && p.uid === currentUid),
     }));
-    const hasSelf = list.some((p) => p.isYou);
-    if (!hasSelf) {
-      const lead = state.ducks[state.activeDuckIndex] ?? state.ducks[0];
-      list.push({
-        uid: currentUid || 'self_local',
-        username: state.username,
-        avatarUrl: lead?.skin ?? 'aqua',
-        powerRating: selfPowerRating,
-        leaguePoints: state.league.points,
-        AMF: state.AMF,
-        tournamentScore: state.tournament.score,
-        totalFeeds: state.stats.totalFeeds,
-        allianceName: state.pack.joined ? state.pack.packName : '',
-        dragonCount: state.ducks.length,
-        activeDragonName: lead?.name ?? 'تنين البداية',
-        activeDragonSkin: lead?.skin ?? 'aqua',
-        activeDragonRarity: lead?.rarity ?? 'COMMON',
-        activeDragonLevel: lead?.level ?? 1,
-        isYou: true,
-      });
-    }
     return list.sort((a, b) => {
       if (playerSort === 'LEAGUE') return b.leaguePoints - a.leaguePoints || b.powerRating - a.powerRating;
       if (playerSort === 'AMF') return b.AMF - a.AMF || b.powerRating - a.powerRating;
       return b.powerRating - a.powerRating || b.leaguePoints - a.leaguePoints;
     });
-  }, [leaderboardPlayers, currentUid, state, playerSort]);
+  }, [leaderboardPlayers, currentUid, playerSort, sharedLeaderboardStatus]);
 
   const realSwarms = useMemo(() => {
     const rows = [...allianceDirectory];
@@ -118,49 +82,17 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
   }, [allianceDirectory, swarmSort]);
 
   const realCompRows = useMemo(() => {
-    if (compFilter === 'FEEDS') {
-      const src = feedChallenges.length > 0 ? feedChallenges : leaderboardPlayers;
-      const rows = src.map((p) => ({
-        id: p.uid,
-        name: p.username,
-        allianceName: p.allianceName ?? '',
-        primary: p.totalFeeds ?? 0,
-        secondary: p.powerRating,
-        isYou: Boolean(currentUid && p.uid === currentUid),
-      }));
-      if (!rows.some((r) => r.isYou)) {
-        rows.push({
-          id: currentUid || 'self_local',
-          name: state.username,
-          allianceName: state.pack.joined ? state.pack.packName : '',
-          primary: state.stats.totalFeeds,
-          secondary: selfPowerRating,
-          isYou: true,
-        });
-      }
-      return rows.sort((a, b) => b.primary - a.primary || b.secondary - a.secondary);
-    }
-
-    const rows = competitionParticipants.map((p) => ({
-      id: p.publicId,
-      name: p.name,
-      allianceName: leaderboardPlayers.find((lp) => lp.uid === p.publicId)?.allianceName ?? '',
-      primary: p.score,
+    if (sharedLeaderboardStatus !== 'ready') return [];
+    const rows = leaderboardPlayers.map((p) => ({
+      id: p.uid,
+      name: p.username,
+      allianceName: p.allianceName ?? '',
+      primary: compFilter === 'FEEDS' ? p.totalFeeds ?? 0 : p.tournamentScore ?? 0,
       secondary: p.powerRating,
-      isYou: Boolean(currentUid && p.publicId === currentUid),
+      isYou: Boolean(currentUid && p.uid === currentUid),
     }));
-    if (!rows.some((r) => r.isYou)) {
-      rows.push({
-        id: currentUid || 'self_local',
-        name: state.username,
-        allianceName: state.pack.joined ? state.pack.packName : '',
-        primary: state.tournament.score,
-        secondary: selfPowerRating,
-        isYou: true,
-      });
-    }
     return rows.sort((a, b) => b.primary - a.primary || b.secondary - a.secondary);
-  }, [compFilter, feedChallenges, leaderboardPlayers, competitionParticipants, currentUid, state, selfPowerRating]);
+  }, [compFilter, leaderboardPlayers, currentUid, sharedLeaderboardStatus]);
 
   if (!open) return null;
 
@@ -253,6 +185,32 @@ export const RankingsModal: React.FC<RankingsModalProps> = ({
               </div>
 
               <div className="space-y-2">
+                {(sharedLeaderboardStatus === 'idle' || sharedLeaderboardStatus === 'loading') && (
+                  <div role="status" className="rounded-2xl bg-slate-900/80 border border-slate-800 p-6 text-center text-xs text-slate-300">
+                    {sharedLeaderboardStatus === 'idle' ? 'بانتظار توثيق جلسة اللاعب…' : 'جارٍ تحميل التصنيف المشترك…'}
+                  </div>
+                )}
+                {sharedLeaderboardStatus === 'error' && (
+                  <div role="alert" className="rounded-2xl bg-rose-950/30 border border-rose-500/30 p-5 text-center space-y-3">
+                    <div className="text-xs font-bold text-rose-200">تعذّر تحميل التصنيف المشترك. لم نعرض ترتيبًا محليًا بديلًا.</div>
+                    {onRefreshLeaderboard && (
+                      <button
+                        type="button"
+                        onClick={() => { soundFX.playTabSwitch(); onRefreshLeaderboard(); }}
+                        className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-white cursor-pointer"
+                      >
+                        إعادة المحاولة
+                      </button>
+                    )}
+                  </div>
+                )}
+                {sharedLeaderboardStatus === 'ready' && realPlayers.length === 0 && (
+                  <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-6 text-center space-y-2">
+                    <Trophy className="w-8 h-8 text-slate-500 mx-auto" />
+                    <div className="text-xs font-bold text-slate-300">لا توجد لقطة تصنيف منشورة حتى الآن.</div>
+                    <div className="text-[10px] text-slate-500">سيظهر الترتيب بعد أن ينشئه مصدر خادمي موثوق.</div>
+                  </div>
+                )}
                 {realPlayers.map((p, idx) => {
                   const league = getLeagueMeta(p.leaguePoints);
                   return (

@@ -23,6 +23,13 @@ function makeInitData(userId: number, username = 'dragon_player'): string {
   return new URLSearchParams({ ...fields, hash }).toString();
 }
 
+function tamperInitData(initData: string): string {
+  const params = new URLSearchParams(initData);
+  const hash = params.get('hash') ?? '';
+  params.set('hash', `${hash.startsWith('0') ? '1' : '0'}${hash.slice(1)}`);
+  return params.toString();
+}
+
 function responseRecorder() {
   const result: { statusCode: number; payload: unknown } = { statusCode: 200, payload: null };
   return {
@@ -124,4 +131,27 @@ test('new Telegram identity without Supabase Auth session does not create a prof
   await handler({ method: 'POST', body: { initData: makeInitData(44221100) } }, res);
   assert.equal(result.statusCode, 428);
   assert.deepEqual(result.payload, { ok: false, code: 'SUPABASE_AUTH_REQUIRED' });
+});
+
+test('missing or modified Telegram initData is rejected before any Supabase lookup or write', async () => {
+  configureSigningSecret();
+  let rpcCalls = 0;
+  let authLookups = 0;
+  const supabase = {
+    async rpc() { rpcCalls += 1; throw new Error('must not reach profile resolution'); },
+    auth: { async getUser() { authLookups += 1; throw new Error('must not reach Auth lookup'); } },
+  } as unknown as SupabaseClient;
+  const handler = createTelegramPlayerSessionHandler({ supabase, botToken: BOT_TOKEN });
+
+  const missing = responseRecorder();
+  await handler({ method: 'POST', body: {} }, missing.res);
+  assert.equal(missing.result.statusCode, 400);
+  assert.deepEqual(missing.result.payload, { ok: false, code: 'MISSING_TELEGRAM_INIT_DATA' });
+
+  const tampered = responseRecorder();
+  await handler({ method: 'POST', body: { initData: tamperInitData(makeInitData(44221100)) } }, tampered.res);
+  assert.equal(tampered.result.statusCode, 401);
+  assert.deepEqual(tampered.result.payload, { ok: false, code: 'INVALID_HASH' });
+  assert.equal(rpcCalls, 0);
+  assert.equal(authLookups, 0);
 });

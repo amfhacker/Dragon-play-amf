@@ -35,6 +35,8 @@ interface TasksTabProps {
   leaderboardPlayers?: PlayerLeaderboardEntry[];
   feedChallenges?: PlayerLeaderboardEntry[];
   currentUid?: string | null;
+  sharedLeaderboardStatus?: 'idle' | 'loading' | 'ready' | 'error';
+  onRefreshLeaderboard?: () => void;
   adChain?: AdChainSnapshot | null;
   adChainLoading?: boolean;
   adChainBusyIndex?: number | null;
@@ -85,6 +87,8 @@ export const TasksTab: React.FC<TasksTabProps> = ({
   leaderboardPlayers = [],
   feedChallenges = [],
   currentUid = null,
+  sharedLeaderboardStatus = 'idle',
+  onRefreshLeaderboard,
   adChain = null,
   adChainLoading = false,
   adChainBusyIndex = null,
@@ -708,6 +712,17 @@ export const TasksTab: React.FC<TasksTabProps> = ({
             {/* Real Players Feed Challenges Leaderboard */}
             <div className="space-y-2 mb-4">
               {(() => {
+                if (sharedLeaderboardStatus === 'idle' || sharedLeaderboardStatus === 'loading') {
+                  return <div role="status" className="rounded-xl bg-slate-900/70 p-4 text-center text-xs text-slate-300">جارٍ تحميل ترتيب الإطعام المشترك…</div>;
+                }
+                if (sharedLeaderboardStatus === 'error') {
+                  return (
+                    <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-950/20 p-4 text-center space-y-2">
+                      <div className="text-xs text-rose-200">تعذّر تحميل الترتيب المشترك؛ لم نضف ترتيبًا محليًا بديلًا.</div>
+                      {onRefreshLeaderboard && <button type="button" onClick={onRefreshLeaderboard} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-white">إعادة المحاولة</button>}
+                    </div>
+                  );
+                }
                 const sourceList = feedChallenges.length > 0 ? feedChallenges : leaderboardPlayers;
                 const rows = sourceList.map((p) => {
                   const feeds = p.totalFeeds ?? 0;
@@ -715,22 +730,14 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                     id: p.uid,
                     name: p.username,
                     feeds,
-                    reward: `${Math.max(10, Math.min(2000, Math.round(feeds * 2)))} 🏅`,
                     score: feeds.toLocaleString(),
                     isYou: Boolean(currentUid && p.uid === currentUid),
                   };
                 });
-                if (!rows.some((r) => r.isYou)) {
-                  rows.push({
-                    id: currentUid || 'self',
-                    name: state.username,
-                    feeds: state.stats.totalFeeds,
-                    reward: `${Math.max(10, Math.min(2000, Math.round(state.stats.totalFeeds * 2)))} 🏅`,
-                    score: state.stats.totalFeeds.toLocaleString(),
-                    isYou: true,
-                  });
-                }
                 const sorted = rows.sort((a, b) => b.feeds - a.feeds);
+                if (sorted.length === 0) {
+                  return <div className="rounded-xl bg-slate-900/70 p-4 text-center text-xs text-slate-300">لا توجد لقطة ترتيب إطعام منشورة حتى الآن.</div>;
+                }
                 return sorted.map((row, idx) => (
                   <div
                     key={row.id}
@@ -745,7 +752,6 @@ export const TasksTab: React.FC<TasksTabProps> = ({
                       <span className="truncate">{row.name}</span>
                     </div>
                     <div className="flex items-center gap-4 font-mono-num shrink-0">
-                      <span className="text-amber-300">{row.reward}</span>
                       <span className="text-emerald-400">{row.score} إطعام</span>
                     </div>
                   </div>

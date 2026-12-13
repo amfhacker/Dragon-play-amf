@@ -75,6 +75,7 @@ import {
 import { bootstrapLegacyTelegramSession, LegacyTelegramSessionError } from '../services/legacyTelegramSession.ts';
 import { getLegacyPlayerStateApiService } from '../services/legacyPlayerStateApiService.ts';
 import { getSocialPersistenceService, type SocialSnapshot } from '../services/socialPersistenceService.ts';
+import { loadSharedLeaderboard } from '../services/sharedLeaderboardService.ts';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -222,6 +223,16 @@ export function useGameController() {
   const [sessionStatus, setSessionStatus] = useState<PlayerSessionStatus>({ kind: 'checking' });
   const [sessionAttempt, setSessionAttempt] = useState(0);
   const retrySession = useCallback(() => setSessionAttempt((attempt) => attempt + 1), []);
+  const [sharedLeaderboardState, setSharedLeaderboardState] = useState<{
+    kind: 'idle' | 'loading' | 'ready' | 'error';
+    entries: PlayerLeaderboardEntry[];
+    currentEntryUid: string | null;
+  }>({ kind: 'idle', entries: [], currentEntryUid: null });
+  const [sharedLeaderboardRefresh, setSharedLeaderboardRefresh] = useState(0);
+  const refreshSharedLeaderboard = useCallback(
+    () => setSharedLeaderboardRefresh((attempt) => attempt + 1),
+    []
+  );
   const [offlineNoticeShown, setOfflineNoticeShown] = useState(false);
   const [timedBonusReadyAt, setTimedBonusReadyAt] = useState<number>(0);
   const [extraChestReadyAt, setExtraChestReadyAt] = useState<number>(() => initialLoaded.state.stats.extraChestReadyAt ?? 0);
@@ -990,6 +1001,31 @@ export function useGameController() {
       cancelled = true;
     };
   }, [initialLoaded.state, playerSaveService, sessionAttempt, socialPersistence]);
+
+  useEffect(() => {
+    if (sessionStatus.kind !== 'ready') {
+      setSharedLeaderboardState({ kind: 'idle', entries: [], currentEntryUid: null });
+      return;
+    }
+
+    let cancelled = false;
+    setSharedLeaderboardState((current) => ({ ...current, kind: 'loading' }));
+    void loadSharedLeaderboard()
+      .then((snapshot) => {
+        if (cancelled) return;
+        setSharedLeaderboardState({
+          kind: 'ready',
+          entries: snapshot.entries,
+          currentEntryUid: snapshot.currentEntryUid,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSharedLeaderboardState({ kind: 'error', entries: [], currentEntryUid: null });
+      });
+
+    return () => { cancelled = true; };
+  }, [sessionStatus.kind, sharedLeaderboardRefresh]);
 
   // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
   useEffect(() => {
@@ -2725,6 +2761,10 @@ export function useGameController() {
     handleRefreshAdChain,
     handleWatchAdChainSlot,
     handleClaimAdChainSlot,
+    sharedLeaderboardPlayers: sharedLeaderboardState.entries,
+    sharedLeaderboardStatus: sharedLeaderboardState.kind,
+    sharedLeaderboardCurrentUid: sharedLeaderboardState.currentEntryUid,
+    refreshSharedLeaderboard,
     leaderboardPlayers,
     liveAuctions,
     auctionMarkets: resolvedAuctionMarkets,

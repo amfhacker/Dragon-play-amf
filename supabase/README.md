@@ -1,13 +1,14 @@
 # Supabase foundation and relational game schema
 
-يستخدم المشروع الآن الحفظ العلائقي كمصدر الحالة الدائم. يحتفظ جدول
-`player_saves` بالهوية وإصدار الحالة ووقت التحديث فقط؛ وقد أُزيل العمود
-`game_state` نهائيًا في migration `20261204180212_player_state_sections.sql`.
+يستخدم المشروع حاليًا مخططًا انتقاليًا يجمع manifest كاملًا وأقسام حالة
+علائقية وإسقاطات متخصصة. لا تعتبر الجداول العلائقية وحدها مصدر القراءة النشط
+لكل المسارات إلى أن يكتمل cutover موثق واختباره.
 
-تُحفظ الحالة في ثمانية أقسام مستقلة داخل `player_state_sections`:
+تُحفظ الحالة أيضًا في ثمانية أقسام داخل `player_state_sections`:
 `profile`, `eggs`, `content`, `market`, `alliance`, `competition`, `stats`,
-و`settings`. أما العملات والتنانين والمخزون والمهام فتُحفظ في جداولها
-المتخصصة، ويعيد التطبيق تركيب `GameState` عند التحميل.
+و`settings`. توجد كذلك جداول متخصصة للعملات والتنانين والمخزون والمهام.
+مسار الحفظ الذري يحدّث هذه التمثيلات معًا؛ يجب التعامل معها كإسقاطات متزامنة
+إلى أن يحدد cutover مصدر حقيقة واحدًا ويثبت تطابقه.
 
 تم تطبيق migrations `20261204171219_relational_game_schema.sql` و
 `20261204173806_seed_daily_missions.sql` و
@@ -34,13 +35,40 @@
 
 ## الحالة الحالية
 
-مسار اللعبة الحالي يستخدم `relationalGameRepository.ts` و
-`relationalPlayerStateService.ts` للحالة الأساسية، و
-`socialPersistenceService.ts` للمزادات والتحالفات. لا يقرأ أو يكتب
-`player_saves.game_state`. لا يُستخدم `localStorage` أو `sessionStorage`؛
-والحالة غير المرتبطة بهوية مصادق عليها تبقى في الذاكرة فقط. الحالة الاجتماعية
-تُحفظ كسnapshot سحابي لكل لاعب؛ أما التسوية التنافسية بين لاعبين فتحتاج مسارًا
-خادميًا transactional قبل تشغيل اقتصاد متعدد اللاعبين بالكامل.
+يحمّل `server/legacyPlayerStateHandlers.ts` الـsnapshot الكامل من
+`player_state_manifests.snapshot` إذا اجتاز التحقق؛ وإلا يحاول إعادة البناء من
+الأقسام العلائقية المتوافقة. الحفظ يمر عبر RPC ذرية ويحدّث snapshot والأقسام
+والإسقاطات في معاملة واحدة. هذا يحمي من التعارض البنيوي، لكنه لا يثبت استحقاق
+الأرصدة أو المكافآت التي يرسلها العميل؛ لذلك لا تعتبر الاقتصاد الحالي خادميًا
+بشكل كامل.
+
+تُحفظ الحالة الاجتماعية الحالية كـsnapshot خاص بكل لاعب، وليست سوقًا أو تحالفًا
+مشتركًا بين الحسابات. يلزم مسار خادمي transactional وجداول مشتركة قبل وصف
+المزاد أو التحالف أو التصنيف بأنه متعدد اللاعبين فعليًا.
+
+## إعدادات Vercel والبيئات
+
+يستخدم Vite المتغيرات `SUPABASE_URL` و`SUPABASE_PUBLISHABLE_KEY` للعميل،
+ويقبل أيضًا بدائلي `NEXT_PUBLIC_SUPABASE_URL` و
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. المفتاح العام ليس سرًا؛ أما
+`SUPABASE_SERVICE_ROLE_KEY` و`TELEGRAM_BOT_TOKEN` و
+`TELEGRAM_SESSION_SIGNING_SECRET` فهي متغيرات خادمية فقط ولا تستخدم بادئة
+`VITE_`. لا تضع أسرار Production في Preview عام؛ استخدم مشروع Supabase
+معزولًا للاختبار متى أمكن.
+
+تحتاج عملية إنشاء لاعب جديد إلى جلسة Supabase Auth مجهولة كما يظهر في
+`src/services/legacyTelegramSession.ts`، بعد رفض bootstrap الأول برمز
+`SUPABASE_AUTH_REQUIRED`. اللاعب الموجود يُحلّ بمعرف Telegram الموثّق دون
+إنشاء جلسة Auth جديدة. لذلك يجب تفعيل Anonymous Sign-Ins في البيئة التي ستختبر
+إنشاء لاعبين جدد، مع إبقاء صلاحيات الكتابة المباشرة مقيدة بـRLS.
+
+## تنبيه قبل أي migration
+
+ملف `docs/ops/production-recovery-2026-12-12.md` يوثق أن جسم تنفيذ
+`save_legacy_player_state_atomic_impl` في المصدر المحلي لا يطابق التنفيذ الحي
+المقروء من Production. تطابق أرقام migrations لا يثبت تطابق أجسام SQL. لا تشغّل
+`supabase db push` أو تعِد تشغيل migrations قبل استعادة المطابقة ومراجعة المخطط
+في بيئة اختبار معزولة.
 
 ## إعداد عميل المتصفح
 
@@ -48,18 +76,10 @@
 `SUPABASE_SERVICE_ROLE_KEY` أو `TELEGRAM_BOT_TOKEN` داخل متغير يبدأ بـ `VITE_` أو
 داخل الحزمة المنشورة أو مستودع GitHub.
 
-قبل تفعيل مسار جلسة العميل في النشر:
-
-1. افتح **Authentication → Providers** في مشروع `dragon-play-amf`.
-2. فعّل **Anonymous Sign-Ins**. الجلسة المجهولة المؤقتة تسمح بربط
-   `profiles.id` و`player_saves.player_id` و`player_wallets.player_id` مع
-   `auth.uid()`.
-3. أبقِ سياسات RLS الحالية مفعّلة. المستخدم المجهول يستخدم دور قاعدة البيانات
-   `authenticated`، لذلك يجب أن تتضمن السياسات دائمًا شرط ملكية الصف؛ لا تضف
-   سياسة عامة من نوع `to authenticated using (true)`.
-4. أضف المفتاح العام إلى بيئة النشر باسم
-   `VITE_SUPABASE_PUBLISHABLE_KEY`، وأضف `VITE_SUPABASE_URL` بعنوان مشروع
-   Supabase الصحيح.
+قبل اختبار تسجيل لاعب جديد، تحقق من تفعيل **Authentication → Providers →
+Anonymous Sign-Ins** في مشروع الاختبار، ومن إعداد متغيرات Vercel بأسمائها
+الموثقة أعلاه لكل بيئة. لا تستخدم رابط Production كقيمة افتراضية لبيئة Preview،
+ولا تضف سياسات عامة مثل `to authenticated using (true)`.
 
 ## V2: الاقتصاد الأولي
 

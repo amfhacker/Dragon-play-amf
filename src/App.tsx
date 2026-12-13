@@ -72,6 +72,10 @@ export function App() {
     handleRefreshAdChain,
     handleWatchAdChainSlot,
     handleClaimAdChainSlot,
+    sharedLeaderboardPlayers,
+    sharedLeaderboardStatus,
+    sharedLeaderboardCurrentUid,
+    refreshSharedLeaderboard,
     leaderboardPlayers,
     liveAuctions,
     auctionMarkets,
@@ -371,8 +375,8 @@ export function App() {
         {activeTab === 'ARENA' && (
           <ArenaTab
             state={state}
-            leaderboardPlayers={leaderboardPlayers}
-            currentUid={effectiveCurrentUid}
+            leaderboardPlayers={sharedLeaderboardPlayers}
+            currentUid={sharedLeaderboardCurrentUid}
             onSpendArenaEntry={handleSpendArenaEntry}
             onRefundArenaEntry={handleRefundArenaEntry}
             onBattleResult={handleBattleResult}
@@ -446,9 +450,11 @@ export function App() {
         {activeTab === 'TASKS' && (
           <TasksTab
             state={state}
-            leaderboardPlayers={leaderboardPlayers}
-            feedChallenges={feedChallenges}
-            currentUid={effectiveCurrentUid}
+            leaderboardPlayers={sharedLeaderboardPlayers}
+            feedChallenges={sharedLeaderboardPlayers}
+            currentUid={sharedLeaderboardCurrentUid}
+            sharedLeaderboardStatus={sharedLeaderboardStatus}
+            onRefreshLeaderboard={refreshSharedLeaderboard}
             adChain={adChain}
             adChainLoading={adChainLoading}
             adChainBusyIndex={adChainBusyIndex}
@@ -593,12 +599,12 @@ export function App() {
             open
             onClose={() => setModal(null)}
             state={state}
-            leaderboardPlayers={leaderboardPlayers}
+            leaderboardPlayers={sharedLeaderboardPlayers}
             allianceDirectory={allianceDirectory}
-            competitionParticipants={competitionParticipants}
-            feedChallenges={feedChallenges}
             competitionMeta={competitionMeta}
-            currentUid={effectiveCurrentUid}
+            currentUid={sharedLeaderboardCurrentUid}
+            sharedLeaderboardStatus={sharedLeaderboardStatus}
+            onRefreshLeaderboard={refreshSharedLeaderboard}
             onRefreshAlliances={handleRefreshAlliances}
             onOpenTournament={() => setModal('TOURNAMENT')}
             onOpenAlliancesTab={() => {
