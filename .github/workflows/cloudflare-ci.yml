@@ -1,0 +1,36 @@
+name: Cloudflare skeleton CI
+
+on:
+  push:
+    branches:
+      - main
+      - feat/rebuild-body-soul
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Test Worker routes
+        run: npm run test:cloudflare
+      - name: Run existing test suite
+        run: npm test
+      - name: Build Vite static assets
+        run: npm run build
+      - name: Validate Worker bundle without publishing
+        run: npm run cf:dry-run
