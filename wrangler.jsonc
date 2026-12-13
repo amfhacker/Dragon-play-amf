@@ -18,6 +18,14 @@
       "vars": {
         "APP_ENV": "dev"
       },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dragon-amf-dev",
+          "database_id": "597c6b72-eea6-40d9-9948-a4f7b1dc11c1",
+          "migrations_dir": "migrations/d1"
+        }
+      ],
       "assets": {
         "directory": "./dist",
         "binding": "ASSETS",

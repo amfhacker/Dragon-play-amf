@@ -13,7 +13,12 @@
     "lint": "tsc --noEmit",
     "cf:dev": "npm run build && wrangler dev --env dev",
     "cf:dry-run": "wrangler deploy --env dev --dry-run",
-    "test:cloudflare": "tsx --test tests/cloudflareWorker.test.ts"
+    "test:cloudflare": "tsx --test tests/cloudflareWorker.test.ts",
+    "db:migrate:local": "wrangler d1 migrations apply dragon-amf-dev --local --env dev",
+    "db:migrate:remote": "wrangler d1 migrations apply dragon-amf-dev --remote --env dev",
+    "db:seed:local": "wrangler d1 execute dragon-amf-dev --local --env dev --file=seeds/dev/0001_synthetic.sql",
+    "db:seed:remote": "wrangler d1 execute dragon-amf-dev --remote --env dev --file=seeds/dev/0001_synthetic.sql",
+    "test:d1": "tsx --test tests/d1Schema.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

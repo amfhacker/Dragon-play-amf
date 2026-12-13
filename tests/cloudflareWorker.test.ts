@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { D1Database } from '../workers/api/db/types.ts';
 import worker, { type Env } from '../workers/api/index.ts';
 
-function envForTests(environment = 'test') {
+function envForTests(environment = 'test', withDatabase = false) {
   const forwarded: string[] = [];
   const env: Env = {
     APP_ENV: environment,
@@ -15,11 +16,12 @@ function envForTests(environment = 'test') {
       },
     },
   };
+  if (withDatabase) env.DB = {} as D1Database;
   return { env, forwarded };
 }
 
-test('GET /api/health returns non-sensitive skeleton status', async () => {
-  const { env } = envForTests('dev');
+test('GET /api/health returns non-sensitive schema foundation status', async () => {
+  const { env } = envForTests('dev', true);
   const response = await worker.fetch(new Request('https://example.test/api/health'), env);
   const body = await response.json() as Record<string, unknown>;
 
@@ -27,8 +29,8 @@ test('GET /api/health returns non-sensitive skeleton status', async () => {
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'dev');
-  assert.equal(body.stage, 'skeleton');
-  assert.equal(body.persistence, 'not-configured');
+  assert.equal(body.stage, 'schema-foundation');
+  assert.equal(body.persistence, 'd1-binding-configured');
   assert.equal(typeof body.timestamp, 'string');
 });
 

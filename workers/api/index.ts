@@ -1,7 +1,10 @@
+import type { D1Database } from './db/types.ts';
+
 export interface Env {
   ASSETS: {
     fetch(request: Request): Promise<Response>;
   };
+  DB?: D1Database;
   APP_ENV?: string;
 }
 
@@ -28,8 +31,8 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       ok: true,
       service: 'dragon-amf-worker',
       environment: env.APP_ENV ?? 'local',
-      stage: 'skeleton',
-      persistence: 'not-configured',
+      stage: 'schema-foundation',
+      persistence: env.DB ? 'd1-binding-configured' : 'not-configured',
       timestamp: new Date().toISOString(),
     });
   }
