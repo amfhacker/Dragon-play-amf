@@ -4,6 +4,10 @@
     {
       "source": "/api/telegram/player-session",
       "destination": "/api/telegram/bootstrap?dispatch=player-session"
+    },
+    {
+      "source": "/api/leaderboard",
+      "destination": "/api/telegram/bootstrap?dispatch=leaderboard"
     }
   ]
 }

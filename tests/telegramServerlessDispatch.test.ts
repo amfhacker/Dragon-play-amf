@@ -44,3 +44,39 @@ test('rewritten player-session requests reach the player session handler', async
     }
   }
 });
+
+test('rewritten leaderboard requests reach the shared handler and fail closed without server config', async () => {
+  const originalEnv = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  };
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  let statusCode = 200;
+  let responseBody: unknown;
+  const res = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(value: unknown) {
+      responseBody = value;
+      return this;
+    },
+  };
+
+  try {
+    await handler(
+      { method: 'GET', headers: {}, query: { dispatch: 'leaderboard' } },
+      res,
+    );
+    assert.equal(statusCode, 503);
+    assert.deepEqual(responseBody, { ok: false, code: 'SUPABASE_NOT_CONFIGURED' });
+  } finally {
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
