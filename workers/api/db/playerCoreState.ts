@@ -1,4 +1,10 @@
 import type { D1Database } from './types.ts';
+import { PLAYER_STATE_SECTIONS, type PlayerStateSection } from './playerSections.ts';
+
+export interface PlayerCoreStateSection {
+  stateVersion: number;
+  data: unknown;
+}
 
 export interface PlayerCoreStateSnapshot {
   schemaVersion: 1;
@@ -16,6 +22,7 @@ export interface PlayerCoreStateSnapshot {
   };
   dragons: Array<Record<string, unknown>>;
   inventory: Array<Record<string, unknown>>;
+  sections: Partial<Record<PlayerStateSection, PlayerCoreStateSection>>;
   preferences: {
     muted: boolean;
     hapticsEnabled: boolean;
@@ -37,6 +44,7 @@ interface PlayerCoreStateRow {
   dragon_motion_enabled: number;
   dragons_json: string;
   inventory_json: string;
+  sections_json: string;
 }
 
 function parseJsonArray(serialized: string): Array<Record<string, unknown>> {
@@ -45,6 +53,27 @@ function parseJsonArray(serialized: string): Array<Record<string, unknown>> {
     throw new Error('PLAYER_CORE_STATE_CORRUPT');
   }
   return value as Array<Record<string, unknown>>;
+}
+
+function parseSections(serialized: string): Partial<Record<PlayerStateSection, PlayerCoreStateSection>> {
+  const rows: unknown = JSON.parse(serialized);
+  if (!Array.isArray(rows)) throw new Error('PLAYER_CORE_STATE_CORRUPT');
+  const result: Partial<Record<PlayerStateSection, PlayerCoreStateSection>> = {};
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('PLAYER_CORE_STATE_CORRUPT');
+    const section = row as Record<string, unknown>;
+    if (
+      typeof section.sectionKey !== 'string' ||
+      !(PLAYER_STATE_SECTIONS as readonly string[]).includes(section.sectionKey) ||
+      !Number.isSafeInteger(section.stateVersion) || Number(section.stateVersion) < 1 ||
+      !section.data || typeof section.data !== 'object' || Array.isArray(section.data)
+    ) throw new Error('PLAYER_CORE_STATE_CORRUPT');
+    result[section.sectionKey as PlayerStateSection] = {
+      stateVersion: Number(section.stateVersion),
+      data: section.data,
+    };
+  }
+  return result;
 }
 
 /** Read only the authenticated player's relational core state; never accepts a client player ID. */
@@ -88,7 +117,20 @@ export async function readPlayerCoreState(
                    WHERE player_id = p.id
                    ORDER BY item_key
                 ) AS i
-            ), '[]') AS inventory_json
+            ), '[]') AS inventory_json,
+            COALESCE((
+              SELECT json_group_array(json_object(
+                'sectionKey', s.section_key,
+                'stateVersion', s.state_version,
+                'data', json(s.data_json)
+              ))
+                FROM (
+                  SELECT section_key, state_version, data_json
+                    FROM player_state_sections
+                   WHERE player_id = p.id
+                   ORDER BY section_key
+                ) AS s
+            ), '[]') AS sections_json
        FROM players AS p
        JOIN player_wallets AS w ON w.player_id = p.id
        LEFT JOIN player_state_meta AS m ON m.player_id = p.id
@@ -111,6 +153,7 @@ export async function readPlayerCoreState(
     },
     dragons: parseJsonArray(row.dragons_json),
     inventory: parseJsonArray(row.inventory_json),
+    sections: parseSections(row.sections_json),
     preferences: {
       muted: Number(row.muted) === 1,
       hapticsEnabled: Number(row.haptics_enabled) === 1,

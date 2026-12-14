@@ -133,6 +133,18 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
     `INSERT INTO inventory (player_id, item_key, quantity_units, payload_json)
      VALUES (?, 'egg_4', 2, '{"source":"test"}')`,
   ).run(owner.playerId);
+  db.prepare(
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+     VALUES (?, 'stats', 2, '{"totalFeeds":11,"hearts":388}')`,
+  ).run(owner.playerId);
+  db.prepare(
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+     VALUES (?, 'eggs', 1, '{"eggQueue":["egg_1","egg_2"]}')`,
+  ).run(owner.playerId);
+  db.prepare(
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+     VALUES (?, 'stats', 1, '{"totalFeeds":999}')`,
+  ).run(other.playerId);
 
   const response = await worker.fetch(new Request(
     `${URL}/api/player/core-state?playerId=${encodeURIComponent(other.playerId)}`,
@@ -148,6 +160,10 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
       wallet: { cornUnits: number; amfCents: number };
       dragons: Array<{ id: string; level: number; payload: { feedsRequired: number } }>;
       inventory: Array<{ itemKey: string; quantityUnits: number; payload: { source: string } }>;
+      sections: {
+        stats?: { stateVersion: number; data: { totalFeeds: number; hearts?: number } };
+        eggs?: { stateVersion: number; data: { eggQueue: string[] } };
+      };
       preferences: { muted: boolean; hapticsEnabled: boolean; dragonMotionEnabled: boolean };
     };
   };
@@ -174,6 +190,10 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
   assert.deepEqual(payload.coreState.inventory, [
     { itemKey: 'egg_4', quantityUnits: 2, payload: { source: 'test' } },
   ]);
+  assert.deepEqual(payload.coreState.sections, {
+    eggs: { stateVersion: 1, data: { eggQueue: ['egg_1', 'egg_2'] } },
+    stats: { stateVersion: 2, data: { totalFeeds: 11, hearts: 388 } },
+  });
   assert.deepEqual(payload.coreState.preferences, {
     muted: false,
     hapticsEnabled: true,
