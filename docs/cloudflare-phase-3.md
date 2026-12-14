@@ -26,7 +26,7 @@ npm run cf:dry-run
 
 ## الحدود قبل اعتبار المرحلة مكتملة
 
-1. لم يُنشر Worker إلى `workers.dev` بعد. محاولة تسجيل Wrangler OAuth توقفت عند تحقق Cloudflare البشري ولم تُقبل. اتصال Cloudflare API موجود، لكن لم يُجرَ رفع أو تعديل Worker عبره: بناء `dist` الحالي نحو 31 MB مع 41 ملف static، ويحتاج رفع جميع الأصول مع manifest وD1 binding والتحقق من script نفسه؛ لن نعلن نشرًا أو ننشئ نسخة جزئية. GitHub Actions الحالي يبني ويفحص `cf:dry-run` فقط ولا ينشر.
+1. نُشر Worker `dragon-amf-dev` على `https://dragon-amf-dev.aa775891378.workers.dev` عبر Cloudflare API، وربط D1 التطويرية `597c6b72-eea6-40d9-9948-a4f7b1dc11c1` وStatic Assets و`APP_ENV=dev`. رُفعت 39 asset بإجمالي 31,573,250 بايت. أعاد `/api/health` و`/` ومسار SPA المباشر 200، وأعاد `/api/session` بلا cookie ‏401. لم يُفعّل preview URL أو أي نطاق مخصص، ولم يُمسّ Production أو DNS.
 2. لا يوجد `TELEGRAM_BOT_TOKEN` تطويري مضبوط في binding؛ bootstrap السحابي يرد `auth_not_configured` إلى أن يضيف مالك الحساب السر من لوحة Cloudflare. لا نطلبه داخل Git أو chat عادي.
 3. الواجهة لم تُنقل بعد من تكامل Supabase الحالي إلى cookie/session API. لا تفعّل bootstrap الجديد للعبة الفعلية قبل المرحلة 4 (ترحيل تحميل/حفظ الحالة إلى D1)، لتجنب تمرير معرف لاعب D1 إلى مستودعات Supabase القديمة.
 4. لا يوجد rate-limit binding بعد، ولا اختبار حقيقي على Telegram Android/iOS/Desktop أو إعدادات cookie في WebView. هذان شرطان قبل فتح البيئة لمستخدمين آخرين.
