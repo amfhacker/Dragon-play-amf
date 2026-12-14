@@ -1,5 +1,6 @@
 import type { D1Database } from './types.ts';
 import { PLAYER_STATE_SECTIONS, type PlayerStateSection } from './playerSections.ts';
+import { describeGameStateReadiness, type GameStateReadiness } from './gameStateReadiness.ts';
 
 export interface PlayerCoreStateSection {
   stateVersion: number;
@@ -23,6 +24,7 @@ export interface PlayerCoreStateSnapshot {
   dragons: Array<Record<string, unknown>>;
   inventory: Array<Record<string, unknown>>;
   sections: Partial<Record<PlayerStateSection, PlayerCoreStateSection>>;
+  restoration: GameStateReadiness;
   preferences: {
     muted: boolean;
     hapticsEnabled: boolean;
@@ -140,6 +142,7 @@ export async function readPlayerCoreState(
   ).bind(playerId).first<PlayerCoreStateRow>();
 
   if (!row) return null;
+  const sections = parseSections(row.sections_json);
   return {
     schemaVersion: 1,
     stateVersion: Number(row.state_version),
@@ -153,7 +156,8 @@ export async function readPlayerCoreState(
     },
     dragons: parseJsonArray(row.dragons_json),
     inventory: parseJsonArray(row.inventory_json),
-    sections: parseSections(row.sections_json),
+    sections,
+    restoration: describeGameStateReadiness(sections),
     preferences: {
       muted: Number(row.muted) === 1,
       hapticsEnabled: Number(row.haptics_enabled) === 1,

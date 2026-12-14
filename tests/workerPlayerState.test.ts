@@ -164,6 +164,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
         stats?: { stateVersion: number; data: { totalFeeds: number; hearts?: number } };
         eggs?: { stateVersion: number; data: { eggQueue: string[] } };
       };
+      restoration: { status: 'partial'; supportedDomains: string[]; missingDomains: string[] };
       preferences: { muted: boolean; hapticsEnabled: boolean; dragonMotionEnabled: boolean };
     };
   };
@@ -199,6 +200,9 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
     hapticsEnabled: true,
     dragonMotionEnabled: false,
   });
+  assert.equal(payload.coreState.restoration.status, 'partial');
+  assert.ok(payload.coreState.restoration.missingDomains.includes('react-game-state-round-trip-adapter'));
+  assert.ok(payload.coreState.restoration.missingDomains.includes('dragon-customization-vault-storage'));
   db.close();
 });
 
