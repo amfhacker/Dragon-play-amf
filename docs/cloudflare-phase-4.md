@@ -142,5 +142,13 @@
 - عُدّل intent `feed-dragon` ليحدّث أيضًا `stats.totalFeeds` و`stats.hearts` و`content.battlePass.xp` على الخادم. عند غياب القسمين تُستخدم قيم بدء اللعبة المعلنة في `createInitialGameState()` لهذه الحقول فقط: totalFeeds=0 وhearts=300 وbattlePass.xp=0؛ وعند وجود قسم مسجل، تُرفض بيانات الحقول المطلوبة المفقودة أو غير الصحيحة بدل استبدالها بصمت. لا تقبل العملية XP أو مكافآت من العميل.
 - وفق قواعد feed الحالية، تزيد القلوب 8 (أو 14 لجلد cupid)، ويُمنح 3 XP، مع 30 إضافية فقط عند بلوغ feedsRequired. تُحفظ نسخ الأقسام مع البيانات والإيصال والمحفظة والتنين وledger ضمن batch واحدة، مع CAS على إصدار اللاعب وإصداري stats/content؛ فشل أي statement يسبب rollback، وتعيد المحاولة المطابقة الإيصال السابق دون زيادة ثانية.
 - توسعت الاختبارات للتحقق من قراءة الأقسام بعد الكتابة عبر `core-state`، replay بلا double-count، حد إكمال المستوى وإضافة XP مرة واحدة، تزامن النسخة القديمة، وفشل batch مع rollback شامل. `npm test` ‏90/90، و`npm run test:d1` ‏9/9، وlint وbuild و`cf:dry-run` و`git diff --check` ناجحة. تحذيرات حجم bundle وVite غير مانعة.
-- تبقى خارج intent: تقدم المهام `dt_feed`، قائمة/لوحة البيض، أثر التحالف، وخصم بطاقة الحصاد؛ لا توجد لها جميعًا قواعد/ملكية خادمية كافية. كما أن إنشاء `content` أو `stats` الجزئي لا يهيئ GameState كاملة؛ React غير مربوط بالاستعادة أو intent، ولم يجر bootstrap أو كتابة أو نشر حي في هذه الدفعة.
+- تبقى خارج intent: تقدم المهام `dt_feed`، قائمة/لوحة البيض، أثر التحالف، وخصم بطاقة الحصاد؛ لا توجد لها جميعًا قواعد/ملكية خادمية كافية. كما أن إنشاء `content` أو `stats` الجزئي لا يهيئ GameState كاملة؛ React غير مربوط بالاستعادة أو intent. أثناء بناء واختبار هذه الدفعة لم يجر bootstrap أو كتابة حية؛ تفاصيل نشر Worker content-only لاحقًا موثقة في القسم التالي.
 - هذا تقدم محدود لا يكمل بوابة المرحلة 4: ما زالت defaults/round-trip الكامل لـGameState، وربط React الآمن، بقية intents الاقتصادية، والتجربة الحقيقية في Telegram WebView غير منجزة. لا تُعلن الواجهة جاهزة للعب الحقيقي.
+
+### نشر Worker آثار feed إلى Cloudflare dev والتحقق
+
+بعد commit `102b0a7` رُفع bundle Worker (`index.js`) عبر endpoint استبدال محتوى Worker فقط. Deployment ID هو `5d43c13f95fe4b54a03227f99b409d2d`؛ لم يُعد رفع static assets ولم تُرسل metadata للإعدادات أو bindings. فحص settings بعد النشر أكد بقاء `APP_ENV` و`ASSETS` و`DB` على D1 `dragon-amf-dev`، ووجود اسم secret binding فقط دون قراءة قيمته. لم تُغيّر routes أو DNS أو secrets.
+
+بعد النشر أعاد `GET /api/health` ‏200 مع `environment=dev`، والجذر `/` ‏200، و`GET /api/session` و`GET /api/player/core-state` بلا cookie ‏401. أعاد `POST /api/player/intents/feed-dragon` بلا cookie ومع `Origin` مطابق ‏401. لا يُجرى اختبار مصادق حي لأن bootstrap قد ينشئ لاعبًا. بقيت العدادات بعد الفحص: لاعب 1، محفظة 1، جلسات 0، تنين 1، ledger 0، إيصالات 0؛ `rows_written=0` و`changed_db=false`. لم يحدث bootstrap أو أي كتابة D1.
+
+التغيير خاص بالـWorker؛ الواجهة لم تُنشر ولم تُربط بالـintent أو استعادة الحالة، وTelegram WebView لم يُختبر. رابط dev إن استُخدم يظل للمعاينة فقط، وليس تجربة لعب حقيقية.
