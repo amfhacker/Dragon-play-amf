@@ -1,4 +1,7 @@
+import { findAuthenticatedPlayer, issuePlayerSession, revokePlayerSession } from './db/sessions.ts';
+import { upsertVerifiedTelegramPlayer } from './db/players.ts';
 import type { D1Database } from './db/types.ts';
+import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
 
 export interface Env {
   ASSETS: {
@@ -6,7 +9,13 @@ export interface Env {
   };
   DB?: D1Database;
   APP_ENV?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_INIT_DATA_MAX_AGE_SECONDS?: string;
 }
+
+const SESSION_TTL_SECONDS = 24 * 60 * 60;
+const MAX_BOOTSTRAP_BODY_BYTES = 16 * 1024;
+const SESSION_COOKIE = '__Host-dragon_session';
 
 function json(body: unknown, status = 200, extraHeaders: HeadersInit = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -14,26 +23,180 @@ function json(body: unknown, status = 200, extraHeaders: HeadersInit = {}): Resp
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
       ...extraHeaders,
     },
   });
+}
+
+function sessionCookieToken(request: Request): string | null {
+  const cookie = request.headers.get('cookie') ?? '';
+  for (const item of cookie.split(';')) {
+    const separator = item.indexOf('=');
+    if (separator < 0 || item.slice(0, separator).trim() !== SESSION_COOKIE) continue;
+    const token = item.slice(separator + 1).trim();
+    return /^[a-f0-9]{64}$/.test(token) ? token : null;
+  }
+  return null;
+}
+
+function hasSameOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin || origin !== new URL(request.url).origin) return false;
+  const fetchSite = request.headers.get('sec-fetch-site');
+  return fetchSite === null || fetchSite === 'same-origin' || fetchSite === 'none';
+}
+
+function sessionCookie(token: string, maxAge: number): string {
+  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<string | null> {
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(decoder.decode(value, { stream: true }));
+  }
+  chunks.push(decoder.decode());
+  return chunks.join('');
+}
+
+function requireDatabase(env: Env): D1Database | null {
+  return env.DB ?? null;
 }
 
 async function handleApi(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
 
   if (pathname === '/api/health') {
-    if (request.method !== 'GET') {
-      return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET' });
-    }
-
+    if (request.method !== 'GET') return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET' });
     return json({
       ok: true,
       service: 'dragon-amf-worker',
       environment: env.APP_ENV ?? 'local',
-      stage: 'schema-foundation',
+      stage: 'telegram-identity',
       persistence: env.DB ? 'd1-binding-configured' : 'not-configured',
       timestamp: new Date().toISOString(),
+    });
+  }
+
+  if (pathname === '/api/telegram/bootstrap') {
+    if (request.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'POST' });
+    if (!hasSameOrigin(request)) return json({ ok: false, error: 'origin_rejected' }, 403);
+    if (!env.DB) return json({ ok: false, error: 'service_unavailable' }, 503);
+    if (!env.TELEGRAM_BOT_TOKEN) return json({ ok: false, error: 'auth_not_configured' }, 503);
+    const contentLength = Number(request.headers.get('content-length') ?? 0);
+    if (contentLength > MAX_BOOTSTRAP_BODY_BYTES) return json({ ok: false, error: 'request_too_large' }, 413);
+
+    let body: unknown;
+    try {
+      const rawBody = await readBodyWithinLimit(request, MAX_BOOTSTRAP_BODY_BYTES);
+      if (rawBody === null) return json({ ok: false, error: 'request_too_large' }, 413);
+      body = JSON.parse(rawBody) as unknown;
+    } catch {
+      return json({ ok: false, error: 'invalid_json' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+    const initData = (body as Record<string, unknown>).initData;
+    if (typeof initData !== 'string' || initData.length > MAX_BOOTSTRAP_BODY_BYTES) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+
+    const configuredMaxAge = env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS === undefined
+      ? 24 * 60 * 60
+      : Number(env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS);
+    if (!Number.isSafeInteger(configuredMaxAge) || configuredMaxAge < 60 || configuredMaxAge > 24 * 60 * 60) {
+      return json({ ok: false, error: 'auth_not_configured' }, 503);
+    }
+
+    try {
+      const verifiedUser = await validateTelegramInitData(
+        initData,
+        env.TELEGRAM_BOT_TOKEN,
+        Date.now(),
+        configuredMaxAge,
+      );
+      const player = await upsertVerifiedTelegramPlayer(env.DB, verifiedUser);
+      const session = await issuePlayerSession(env.DB, player.id, Date.now(), SESSION_TTL_SECONDS);
+      return json({
+        ok: true,
+        player: {
+          id: player.id,
+          telegramUserId: player.telegram_user_id,
+          username: player.username,
+          firstName: player.first_name,
+          status: player.status,
+        },
+        session: { expiresAt: session.expiresAt },
+      }, 200, { 'set-cookie': sessionCookie(session.token, SESSION_TTL_SECONDS) });
+    } catch (error) {
+      if (error instanceof TelegramAuthError) {
+        const status = error.code === 'INVALID_HASH' || error.code === 'EXPIRED_INIT_DATA' ? 401 : 400;
+        return json({ ok: false, error: error.code.toLowerCase() }, status);
+      }
+      if (error instanceof Error && error.message === 'PLAYER_NOT_ACTIVE') {
+        return json({ ok: false, error: 'player_not_active' }, 403);
+      }
+      return json({ ok: false, error: 'bootstrap_failed' }, 500);
+    }
+  }
+
+  if (pathname === '/api/session' || pathname === '/api/session/logout' || pathname === '/api/admin/me') {
+    if (pathname === '/api/session' && request.method !== 'GET') {
+      return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET' });
+    }
+    if (pathname === '/api/session/logout' && request.method !== 'POST') {
+      return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'POST' });
+    }
+    if (pathname === '/api/session/logout' && !hasSameOrigin(request)) {
+      return json({ ok: false, error: 'origin_rejected' }, 403);
+    }
+    if (pathname === '/api/admin/me' && request.method !== 'GET') {
+      return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET' });
+    }
+    if (!env.DB) return json({ ok: false, error: 'service_unavailable' }, 503);
+    const token = sessionCookieToken(request);
+    if (!token) return json({ ok: false, error: 'unauthorized' }, 401);
+
+    if (pathname === '/api/session/logout') {
+      const revoked = await revokePlayerSession(env.DB, token);
+      return revoked
+        ? json({ ok: true }, 200, { 'set-cookie': sessionCookie('', 0) })
+        : json({ ok: false, error: 'unauthorized' }, 401);
+    }
+
+    const player = await findAuthenticatedPlayer(env.DB, token);
+    if (!player) return json({ ok: false, error: 'unauthorized' }, 401);
+    if (pathname === '/api/admin/me') {
+      const admin = await env.DB.prepare(
+        `SELECT role FROM admin_roles WHERE player_id = ? LIMIT 1`,
+      ).bind(player.id).first<{ role: string }>();
+      return admin
+        ? json({ ok: true, playerId: player.id, role: admin.role })
+        : json({ ok: false, error: 'forbidden' }, 403);
+    }
+    return json({
+      ok: true,
+      player: {
+        id: player.id,
+        telegramUserId: player.telegram_user_id,
+        username: player.username,
+        firstName: player.first_name,
+        status: player.status,
+      },
+      expiresAt: player.session_expires_at,
     });
   }
 
@@ -43,9 +206,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === '/api' || pathname.startsWith('/api/')) {
-      return handleApi(request, env);
-    }
+    if (pathname === '/api' || pathname.startsWith('/api/')) return handleApi(request, env);
     return env.ASSETS.fetch(request);
   },
 };

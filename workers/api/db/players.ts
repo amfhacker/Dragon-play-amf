@@ -31,6 +31,8 @@ export interface NewPlayer {
   languageCode?: string | null;
 }
 
+export type VerifiedTelegramProfile = Omit<NewPlayer, 'id'>;
+
 export async function findPlayerByTelegramId(
   db: D1Database,
   telegramUserId: string,
@@ -77,4 +79,45 @@ export async function createPlayerWithWallet(db: D1Database, input: NewPlayer): 
   if (results.length !== 2 || results.some((result) => !result.success || result.meta.changes !== 1)) {
     throw new Error('PLAYER_CREATE_FAILED');
   }
+}
+
+/** Create once or refresh the Telegram profile while preserving its established player ID. */
+export async function upsertVerifiedTelegramPlayer(
+  db: D1Database,
+  profile: VerifiedTelegramProfile,
+): Promise<PlayerRecord> {
+  const newPlayerId = crypto.randomUUID();
+  const results = await db.batch([
+    db.prepare(
+      `INSERT INTO players (id, telegram_user_id, username, first_name, last_name, language_code)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(telegram_user_id) DO UPDATE SET
+         username = excluded.username,
+         first_name = excluded.first_name,
+         last_name = excluded.last_name,
+         language_code = excluded.language_code,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE players.status = 'ACTIVE'`,
+    ).bind(
+      newPlayerId,
+      profile.telegramUserId,
+      profile.username ?? null,
+      profile.firstName,
+      profile.lastName ?? null,
+      profile.languageCode ?? null,
+    ),
+    db.prepare(
+      `INSERT INTO player_wallets (player_id)
+       SELECT id FROM players WHERE telegram_user_id = ? AND status = 'ACTIVE'
+       ON CONFLICT(player_id) DO NOTHING`,
+    ).bind(profile.telegramUserId),
+  ]);
+  if (results.length !== 2 || results.some((result) => !result.success)) {
+    throw new Error('PLAYER_BOOTSTRAP_FAILED');
+  }
+
+  const player = await findPlayerByTelegramId(db, profile.telegramUserId);
+  if (!player || player.status !== 'ACTIVE') throw new Error('PLAYER_NOT_ACTIVE');
+  if (!await findPlayerWallet(db, player.id)) throw new Error('PLAYER_WALLET_MISSING');
+  return player;
 }

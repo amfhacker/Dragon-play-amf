@@ -29,7 +29,7 @@ test('GET /api/health returns non-sensitive schema foundation status', async () 
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(body.ok, true);
   assert.equal(body.environment, 'dev');
-  assert.equal(body.stage, 'schema-foundation');
+  assert.equal(body.stage, 'telegram-identity');
   assert.equal(body.persistence, 'd1-binding-configured');
   assert.equal(typeof body.timestamp, 'string');
 });
