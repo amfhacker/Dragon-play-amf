@@ -110,7 +110,7 @@
 
 بعد إضافة شرط الخانة المقفلة اجتازت الاختبارات المحلية `npm test` **85/85** و`npm run test:d1` **9/9**، كما نجح `npm run lint` و`npm run build` و`npm run cf:dry-run`. بقي تحذير حجم حزمة React وإعداد Vite غير مانعين.
 
-أُرسل بعد النشر طلب `POST` بلا cookie إلى المسار على dev، فأعاد **401 unauthorized** قبل إنشاء إيصال أو تنفيذ intent. لم يُنفذ bootstrap أو طلب authenticated، ولم تُكتب بيانات D1. أما نسخة Worker المنشورة قبل هذا التحديث فقد كانت برقم Deployment ID `f8f36d17905242b0919f76d2713ac24d`؛ يجب تسجيل Deployment ID الجديد بعد نشر شرط الخانة المقفلة.
+أُرسل بعد النشر طلب `POST` بلا cookie إلى المسار على dev، فأعاد **401 unauthorized** قبل إنشاء إيصال أو تنفيذ intent. لم يُنفذ bootstrap أو طلب authenticated، ولم تُكتب بيانات D1. كان الإصدار الأسبق قبل إضافة شرط الخانة المقفلة يحمل Deployment ID `f8f36d17905242b0919f76d2713ac24d`؛ بيانات النشر الأحدث أدناه.
 
 
 ### نشر feed intent إلى dev والتحقق
