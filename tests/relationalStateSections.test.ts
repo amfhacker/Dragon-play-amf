@@ -44,6 +44,20 @@ test('merges persisted sections back into a base GameState', () => {
   assert.deepEqual(merged.grid, state.grid);
 });
 
+test('merge ignores fields outside each section and cannot override currency or wallet connector state', () => {
+  const state = createInitialGameState();
+  const originalWallet = { ...state.wallet };
+  const merged = mergeGameStateSections(state, {
+    profile: { username: 'Relational Player', corn: 999999 },
+    settings: { muted: true, corn: 888888, wallet: { connected: true, address: 'untrusted' } },
+  });
+
+  assert.equal(merged.username, 'Relational Player');
+  assert.equal(merged.muted, true);
+  assert.equal(merged.corn, state.corn);
+  assert.deepEqual(merged.wallet, originalWallet);
+});
+
 test('restores a complete GameState from all eight persisted relational section rows', () => {
   const state = createInitialGameState();
   const sections = splitGameState(state);

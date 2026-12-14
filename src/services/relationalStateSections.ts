@@ -14,6 +14,21 @@ export const RELATIONAL_SECTIONS = [
 export type RelationalSectionKey = (typeof RELATIONAL_SECTIONS)[number];
 export type RelationalSectionData = Record<string, unknown>;
 
+const SECTION_GAME_STATE_KEYS: Record<RelationalSectionKey, readonly (keyof GameState)[]> = {
+  profile: ['username', 'activeDuckIndex', 'unlockedSlots', 'weekendEventIndex', 'weekendEventEndsAt'],
+  eggs: ['breedingEggs', 'luckyBreedingEggs', 'grid', 'eggQueue'],
+  content: [
+    'godOrders', 'godCards', 'claimedDailyLevelRewards', 'claimedChallengeRewards', 'claimedAchievements',
+    'claimedSocials', 'claimedHeartMilestones', 'claimedTreasureSteps', 'claimedHonorPacks', 'usedPromoCodes',
+    'flipCoins', 'unlockedSkins',
+  ],
+  market: ['marketListings', 'activeEscrowBids', 'followedAuctionIds'],
+  alliance: ['pack'],
+  competition: ['tournament', 'league', 'battlePass'],
+  stats: ['treasury', 'dailyTasks', 'stats', 'activeBuffs'],
+  settings: ['notificationPrefs', 'muted', 'hapticsEnabled', 'dragonMotionEnabled'],
+};
+
 export type RelationalSectionRow = {
   section_key: RelationalSectionKey;
   state_version: number;
@@ -75,8 +90,16 @@ export function splitGameState(state: GameState): Record<RelationalSectionKey, R
   };
 }
 
-function assign<T extends Record<string, unknown>>(target: T, data: RelationalSectionData): T {
-  return Object.assign(target, data);
+function assignSection(
+  target: GameState,
+  section: RelationalSectionKey,
+  data: RelationalSectionData,
+): GameState {
+  const allowedKeys = SECTION_GAME_STATE_KEYS[section];
+  const allowedData = Object.fromEntries(
+    Object.entries(data).filter(([key]) => allowedKeys.includes(key as keyof GameState)),
+  );
+  return Object.assign(target, allowedData);
 }
 
 export function mergeGameStateSections(
@@ -85,20 +108,20 @@ export function mergeGameStateSections(
 ): GameState {
   let state = { ...base };
   const profile = sections.profile;
-  if (profile) state = assign(state, profile) as GameState;
+  if (profile) state = assignSection(state, 'profile', profile);
   const eggs = sections.eggs;
-  if (eggs) state = assign(state, eggs) as GameState;
+  if (eggs) state = assignSection(state, 'eggs', eggs);
   const content = sections.content;
-  if (content) state = assign(state, content) as GameState;
+  if (content) state = assignSection(state, 'content', content);
   const market = sections.market;
-  if (market) state = assign(state, market) as GameState;
+  if (market) state = assignSection(state, 'market', market);
   const alliance = sections.alliance;
-  if (alliance) state = assign(state, alliance) as GameState;
+  if (alliance) state = assignSection(state, 'alliance', alliance);
   const competition = sections.competition;
-  if (competition) state = assign(state, competition) as GameState;
+  if (competition) state = assignSection(state, 'competition', competition);
   const stats = sections.stats;
-  if (stats) state = assign(state, stats) as GameState;
+  if (stats) state = assignSection(state, 'stats', stats);
   const settings = sections.settings;
-  if (settings) state = assign(state, settings) as GameState;
+  if (settings) state = assignSection(state, 'settings', settings);
   return state;
 }
