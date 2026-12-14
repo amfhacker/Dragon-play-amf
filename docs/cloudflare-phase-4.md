@@ -168,3 +168,13 @@
 نُشر Worker content-only بتاريخ `2026-12-14T16:17:36Z`، Deployment ID `c04ba84a3f7e4093bfe9c0e78e34d9eb`. استُخدم endpoint `Replace Worker Script Content` دون إرسال metadata إعدادات أو assets. قبل النشر وبعده، أظهرت قراءة إعدادات Worker بقاء bindings `APP_ENV`, `ASSETS`, `DB` إلى `dragon-amf-dev` واسم secret binding كما هي؛ لم تُقرأ قيمة السر.
 
 بعد النشر أعاد `/api/health` و`/` الحالة 200، وأعاد `/api/session` و`/api/player/core-state` بلا cookie الحالة 401. قراءة D1 كانت read-only وأعادت: لاعب 1، محفظة 1، جلسات 0، تنانين 1، ledger 0، إيصالات 0، أقسام 0؛ كل الاستعلامات أظهرت `rows_written=0` و`changed_db=false`. لم يحدث bootstrap أو طلب authenticated أو أي تغيير بيانات.
+
+
+## تحديث 2026-12-14 — قارئ core-state آمن في React (قراءة فقط)
+
+- أضيف `src/services/workerPlayerCoreState.ts` لقارئ `GET /api/player/core-state` باستخدام `credentials: same-origin` وطلب GET فقط. يتحقق runtime من إصدار المخطط، وحدود الأعداد الصحيحة، وحقول التفضيلات، ومفاتيح الأقسام، وشكل DTO؛ إذا أعلن الخادم `restoration: partial` يعيد القارئ الفجوات فقط ولا يعيد بيانات الحالة لتُدمج عرضيًا.
+- رُبط hook المصافحة في `src/hooks/useGameController.ts` بقراءة DTO بعد نجاح جلسة Worker، ويعرض حالة تشخيصية `d1-partial` أو فشل الاتصال. يوضح `src/App.tsx` هذه الحالات للمستخدم بتنبيه «للمعاينة فقط». لا تُدمج بيانات الأقسام في `GameState`، ولا يُفعّل `cloudSaveReadyRef` أو intent أو أي مسار كتابة. وحتى لو أصبحت استجابة D1 `ready` لاحقًا، تسجل الواجهة `d1-ready-unmapped` لأن محول GameState round-trip لم يُنفذ.
+- أضيفت `tests/workerPlayerCoreState.test.ts` بأربع حالات: GET same-origin مع cookie credentials، رفض الحالة الجزئية وعدم إرجاع بياناتها، رفض schema/محفظة/قسم غير صالح، وتمييز 401/HTTP/شبكة/JSON تالف.
+- التحقق المحلي بعد التغيير: `npm test` **95/95**، و`npm run test:d1` **9/9**، و`npm run lint`، و`npm run build`، و`npm run cf:dry-run`، و`git diff --check` ناجحة. بقي تحذير chunk أكبر من 500KB وتحذير إعداد Vite غير مانعين.
+- الفرع `feat/rebuild-body-soul`؛ لا migration أو تغيير في عقد Worker أو commit جديد. الفحوص محلية/SQLite؛ لم يُنشر Worker أو assets ولم يُجر فحص health أو استعلام حي إلى D1 dev في هذه الدفعة، ولم يحدث bootstrap أو seed أو كتابة حية أو أي قراءة/كتابة من Supabase. `cf:dry-run` أكد binding `dragon-amf-dev` و`APP_ENV=dev` فقط.
+- هذه الدفعة تحقق حماية عميل القراءة فقط ولا تحقق الاستعادة: لا توجد مخططات GameState كاملة أو adapter React يعيد حالة اللعبة، ولا intents كاملة، ولا تزال بوابات round-trip الفعلي وTelegram WebView مفتوحة. لا تعلن هذه النتيجة جاهزية اللعب أو `restoration: ready`.

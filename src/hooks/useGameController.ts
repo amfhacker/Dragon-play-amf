@@ -73,6 +73,7 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
+import { readReadyPlayerCoreState } from '../services/workerPlayerCoreState';
 import type { SocialSnapshot } from '../services/socialPersistenceService';
 import {
   type RelationalStateLoadResult,
@@ -205,6 +206,9 @@ export function useGameController() {
     }),
   );
   const [screen, setScreen] = useState<AppScreen>('TITLE');
+  const [cloudStateReadiness, setCloudStateReadiness] = useState<
+    'idle' | 'checking-session' | 'checking-d1' | 'd1-partial' | 'd1-ready-unmapped' | 'unauthenticated' | 'unavailable'
+  >('idle');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
   const [godsInitialSubTab, setGodsInitialSubTab] = useState<GodsSubTab>('GODS');
   const [marketPreselect, setMarketPreselect] = useState<{
@@ -821,11 +825,24 @@ export function useGameController() {
 
   useEffect(() => {
     let cancelled = false;
-    // Establish/validate the HttpOnly Worker session only. Never load or save a
-    // GameState snapshot until the D1 round-trip and server intents are complete.
-    void bootstrapTelegramSession().then(() => {
+    // Read the authenticated Worker DTO as a capability check only. Partial data
+    // is never merged into GameState, and this does not enable cloud saves/intents.
+    setCloudStateReadiness('checking-session');
+    void (async () => {
+      const session = await bootstrapTelegramSession();
       if (cancelled) return;
-    });
+      if (!session) {
+        setCloudStateReadiness('unauthenticated');
+        return;
+      }
+      setCloudStateReadiness('checking-d1');
+      const result = await readReadyPlayerCoreState();
+      if (cancelled) return;
+      if (result.kind === 'partial') setCloudStateReadiness('d1-partial');
+      else if (result.kind === 'ready') setCloudStateReadiness('d1-ready-unmapped');
+      else if (result.kind === 'unauthenticated') setCloudStateReadiness('unauthenticated');
+      else setCloudStateReadiness('unavailable');
+    })();
     return () => {
       cancelled = true;
     };
@@ -2537,6 +2554,7 @@ export function useGameController() {
     setPassInitialTab,
     openPassModal,
     state,
+    cloudStateReadiness,
     hasSave,
     toast,
     showToast,

@@ -45,6 +45,7 @@ export function App() {
     passInitialTab,
     openPassModal,
     state,
+    cloudStateReadiness,
     hasSave,
     toast,
     auctionVisualAlert,
@@ -188,23 +189,43 @@ export function App() {
     handleToggleDragonMotion,
   } = useGameController();
 
+  const cloudStateMessage = cloudStateReadiness === 'd1-partial'
+    ? 'حالة D1 غير مكتملة؛ هذه الواجهة للمعاينة فقط ولا تمثل حفظًا مستعادًا.'
+    : cloudStateReadiness === 'd1-ready-unmapped'
+      ? 'قُرئت حالة D1، لكن تحويلها إلى حالة اللعبة لم يكتمل؛ المعاينة فقط.'
+      : cloudStateReadiness === 'unauthenticated'
+        ? 'جلسة Telegram غير متحققة؛ هذه الواجهة للمعاينة فقط.'
+        : cloudStateReadiness === 'unavailable'
+          ? 'تعذر التحقق من حالة D1؛ هذه الواجهة للمعاينة فقط.'
+          : null;
+
+  const cloudStateNotice = cloudStateMessage ? (
+    <div role="status" className="shrink-0 border-b border-amber-500/30 bg-amber-950/60 px-3 py-2 text-center text-xs font-semibold text-amber-100">
+      {cloudStateMessage}
+    </div>
+  ) : null;
+
   if (screen === 'TITLE') {
     return (
-      <TitleScreen
-        username={state.username}
-        isTelegramVerified={tgVerified || Boolean(getTelegramUser())}
-        hasSavedProgress={hasSave}
-        savedDmd={state.AMF}
-        savedDuckCount={state.ducks.length}
-        muted={state.muted}
-        onToggleMute={handleToggleMute}
-        onStart={handleStartGame}
-      />
+      <>
+        {cloudStateNotice}
+        <TitleScreen
+          username={state.username}
+          isTelegramVerified={tgVerified || Boolean(getTelegramUser())}
+          hasSavedProgress={hasSave}
+          savedDmd={state.AMF}
+          savedDuckCount={state.ducks.length}
+          muted={state.muted}
+          onToggleMute={handleToggleMute}
+          onStart={handleStartGame}
+        />
+      </>
     );
   }
 
   return (
     <div className="h-full w-full flex flex-col bg-[#0b0d14] text-slate-100 overflow-hidden select-none">
+      {cloudStateNotice}
       {/* Persistent Streamlined Top Bar */}
       <header className="pt-safe shrink-0 min-h-14 px-2 sm:px-5 bg-[#12151f] border-b border-slate-800/90 flex items-center justify-between gap-1.5 z-20">
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

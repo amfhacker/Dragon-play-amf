@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readReadyPlayerCoreState } from '../src/services/workerPlayerCoreState.ts';
+
+function snapshot(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    stateVersion: 0,
+    profile: { username: null, firstName: 'Test' },
+    wallet: { cornUnits: 0, starsUnits: 0, amfCents: 0, allianceCoinUnits: 0, medalUnits: 0 },
+    dragons: [],
+    inventory: [],
+    sections: {},
+    restoration: { status: 'ready', supportedDomains: ['all-game-state'], missingDomains: [] },
+    preferences: { muted: false, hapticsEnabled: true, dragonMotionEnabled: false },
+    ...overrides,
+  };
+}
+
+function response(coreState: unknown, status = 200): Response {
+  return new Response(JSON.stringify({ ok: true, coreState }), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+test('core-state client uses same-origin read-only GET with cookie credentials', async () => {
+  let request: { input: RequestInfo | URL; init?: RequestInit } | undefined;
+  const result = await readReadyPlayerCoreState(async (input, init) => {
+    request = { input, init };
+    return response(snapshot());
+  });
+
+  assert.equal(request?.input, '/api/player/core-state');
+  assert.equal(request?.init?.method, 'GET');
+  assert.equal(request?.init?.credentials, 'same-origin');
+  assert.equal(result.kind, 'ready');
+});
+
+test('core-state client fails closed on partial restoration and does not return its data', async () => {
+  const partial = snapshot({
+    restoration: {
+      status: 'partial',
+      supportedDomains: ['player-profile', 'wallet'],
+      missingDomains: ['eggs', 'market'],
+    },
+    wallet: { cornUnits: 999999, starsUnits: 0, amfCents: 0, allianceCoinUnits: 0, medalUnits: 0 },
+  });
+  const result = await readReadyPlayerCoreState(async () => response(partial));
+
+  assert.deepEqual(result, { kind: 'partial', missingDomains: ['eggs', 'market'] });
+});
+
+test('core-state client rejects unknown schema and malformed ready snapshots', async () => {
+  const unknownSchema = await readReadyPlayerCoreState(async () => response(snapshot({ schemaVersion: 2 })));
+  const malformed = await readReadyPlayerCoreState(async () => response(snapshot({
+    wallet: { cornUnits: -1, starsUnits: 0, amfCents: 0, allianceCoinUnits: 0, medalUnits: 0 },
+  })));
+  const unknownSection = await readReadyPlayerCoreState(async () => response(snapshot({
+    sections: { forged: { stateVersion: 1, data: {} } },
+  })));
+
+  assert.deepEqual(unknownSchema, { kind: 'unavailable', reason: 'unsupported-schema' });
+  assert.deepEqual(malformed, { kind: 'unavailable', reason: 'invalid-response' });
+  assert.deepEqual(unknownSection, { kind: 'unavailable', reason: 'invalid-response' });
+});
+
+test('core-state client distinguishes unauthorized, HTTP, network, and invalid JSON responses', async () => {
+  assert.deepEqual(
+    await readReadyPlayerCoreState(async () => response({}, 401)),
+    { kind: 'unauthenticated' },
+  );
+  assert.deepEqual(
+    await readReadyPlayerCoreState(async () => response({}, 503)),
+    { kind: 'unavailable', reason: 'http' },
+  );
+  assert.deepEqual(
+    await readReadyPlayerCoreState(async () => { throw new Error('offline'); }),
+    { kind: 'unavailable', reason: 'network' },
+  );
+  assert.deepEqual(
+    await readReadyPlayerCoreState(async () => new Response('not-json', { status: 200 })),
+    { kind: 'unavailable', reason: 'invalid-response' },
+  );
+});
