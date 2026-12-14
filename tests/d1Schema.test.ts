@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { createPlayerWithWallet, findPlayerByTelegramId, findPlayerWallet } from '../workers/api/db/players.ts';
+import { createPlayerWithWallet, findPlayerByTelegramId, findPlayerWallet, upsertVerifiedTelegramPlayer } from '../workers/api/db/players.ts';
 import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSections.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 
@@ -128,6 +128,73 @@ test('player identity keeps large Telegram IDs as text and creates its wallet at
   }));
   assert.equal(await findPlayerByTelegramId(d1, '9007199254740993').then((row) => row?.id), 'repo-player-1');
   assert.equal(count(db, 'player_wallets'), 1);
+  db.close();
+});
+
+test('new Telegram identity receives one D1 starter wallet, ledger, receipt, and player-owned dragons', async () => {
+  const db = createDb();
+  const d1 = createD1Adapter(db);
+  const profile = {
+    telegramUserId: '9007199254740993',
+    username: 'starter-test',
+    firstName: 'Starter Test',
+  };
+
+  const firstPlayer = await upsertVerifiedTelegramPlayer(d1, profile);
+  const firstWallet = await findPlayerWallet(d1, firstPlayer.id);
+  assert.equal(firstWallet?.corn_units, 480);
+  assert.equal(firstWallet?.stars_units, 12);
+  assert.equal(firstWallet?.amf_cents, 400);
+  assert.equal(firstWallet?.medal_units, 47);
+
+  const dragons = db.prepare(
+    'SELECT id, player_id, level, slot_index, payload_json FROM player_dragons WHERE player_id = ? ORDER BY slot_index',
+  ).all(firstPlayer.id) as Array<{ id: string; player_id: string; level: number; slot_index: number; payload_json: string }>;
+  assert.equal(dragons.length, 3);
+  assert.equal(new Set(dragons.map((dragon) => dragon.id)).size, 3);
+  assert.ok(dragons.every((dragon) => dragon.player_id === firstPlayer.id));
+  assert.deepEqual(dragons.map((dragon) => [dragon.level, dragon.slot_index]), [[1, 0], [2, 1], [3, 2]]);
+  assert.ok(dragons.every((dragon) => !dragon.id.startsWith('dragon_')));
+  assert.equal(JSON.parse(dragons[1].payload_json).feedsProgress, 12);
+
+  const ledger = db.prepare(
+    'SELECT currency_code, amount_units, balance_after_units FROM wallet_ledger WHERE player_id = ? ORDER BY currency_code',
+  ).all(firstPlayer.id) as Array<{ currency_code: string; amount_units: number; balance_after_units: number }>;
+  assert.deepEqual(ledger.map((row) => ({ ...row })), [
+    { currency_code: 'AMF', amount_units: 400, balance_after_units: 400 },
+    { currency_code: 'CORN', amount_units: 480, balance_after_units: 480 },
+    { currency_code: 'MEDALS', amount_units: 47, balance_after_units: 47 },
+    { currency_code: 'STARS', amount_units: 12, balance_after_units: 12 },
+  ]);
+  assert.equal(count(db, 'operation_receipts'), 1);
+
+  const secondPlayer = await upsertVerifiedTelegramPlayer(d1, profile);
+  assert.equal(secondPlayer.id, firstPlayer.id);
+  assert.equal((await findPlayerWallet(d1, firstPlayer.id))?.corn_units, 480);
+  assert.equal(count(db, 'player_dragons'), 3);
+  assert.equal(count(db, 'wallet_ledger'), 4);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  db.close();
+});
+
+test('existing D1 identity is not re-seeded or imported during Telegram profile refresh', async () => {
+  const db = createDb();
+  const d1 = createD1Adapter(db);
+  await createPlayerWithWallet(d1, {
+    id: 'existing-d1-player',
+    telegramUserId: '9007199254740993',
+    firstName: 'Existing Player',
+  });
+
+  const player = await upsertVerifiedTelegramPlayer(d1, {
+    telegramUserId: '9007199254740993',
+    firstName: 'Existing Player',
+  });
+  assert.equal(player.id, 'existing-d1-player');
+  assert.equal((await findPlayerWallet(d1, player.id))?.corn_units, 0);
+  assert.equal(count(db, 'player_dragons'), 0);
+  assert.equal(count(db, 'wallet_ledger'), 0);
+  assert.equal(count(db, 'operation_receipts'), 0);
   db.close();
 });
 

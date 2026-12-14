@@ -158,9 +158,9 @@ test('preference save is versioned and idempotent and cannot write wallet state'
     settings: { muted: true, hapticsEnabled: false, dragonMotionEnabled: false },
     replayed: true,
   });
-  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM operation_receipts WHERE player_id = ?').get(playerId) as { n: number }).n), 1);
+  assert.equal(Number((db.prepare("SELECT COUNT(*) AS n FROM operation_receipts WHERE player_id = ? AND operation_type = 'player.preferences.update'").get(playerId) as { n: number }).n), 1);
   const wallet = db.prepare('SELECT corn_units, stars_units FROM player_wallets WHERE player_id = ? LIMIT 1').get(playerId) as { corn_units: number; stars_units: number };
-  assert.deepEqual({ ...wallet }, { corn_units: 0, stars_units: 0 });
+  assert.deepEqual({ ...wallet }, { corn_units: 480, stars_units: 12 });
 
   const attemptedWalletWrite = await stateRequest(env, cookie, {
     operationId: 'settings-operation-0002',
@@ -225,7 +225,7 @@ test('same-version concurrent updates allow exactly one writer and reject cross-
     }),
   ]);
   assert.deepEqual([left.status, right.status].sort(), [200, 409]);
-  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM operation_receipts WHERE player_id = ?').get(playerId) as { n: number }).n), 1);
+  assert.equal(Number((db.prepare("SELECT COUNT(*) AS n FROM operation_receipts WHERE player_id = ? AND operation_type = 'player.preferences.update'").get(playerId) as { n: number }).n), 1);
 
   const crossOrigin = await stateRequest(env, cookie, {
     operationId: 'settings-cross-origin-0001',
