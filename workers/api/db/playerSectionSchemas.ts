@@ -9,6 +9,10 @@ const EGGS_SECTION_KEYS = new Set(['breedingEggs', 'luckyBreedingEggs', 'grid', 
 const PROFILE_SECTION_KEYS = new Set([
   'username', 'activeDuckIndex', 'unlockedSlots', 'weekendEventIndex', 'weekendEventEndsAt',
 ]);
+const SETTINGS_SECTION_KEYS = new Set([
+  'notificationPrefs', 'muted', 'hapticsEnabled', 'dragonMotionEnabled',
+]);
+const NOTIFICATION_PREF_KEYS = new Set(['enabled', 'auctions', 'feeding', 'events', 'tasks']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -31,10 +35,27 @@ export function isCanonicalProfileSection(value: unknown): value is Record<strin
     (Number.isSafeInteger(value.weekendEventEndsAt) && Number(value.weekendEventEndsAt) >= 0);
 }
 
+/** Runtime contract for presentation-only settings; wallet connector state is excluded. */
+export function isCanonicalSettingsSection(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value) || Object.keys(value).some((key) => !SETTINGS_SECTION_KEYS.has(key))) return false;
+  if (typeof value.muted !== 'boolean') return false;
+  if (
+    (Object.hasOwn(value, 'hapticsEnabled') && value.hapticsEnabled !== undefined && typeof value.hapticsEnabled !== 'boolean') ||
+    (Object.hasOwn(value, 'dragonMotionEnabled') && value.dragonMotionEnabled !== undefined && typeof value.dragonMotionEnabled !== 'boolean')
+  ) return false;
+  const notificationPrefs = value.notificationPrefs;
+  if (!Object.hasOwn(value, 'notificationPrefs') || notificationPrefs === undefined) return true;
+  if (!isRecord(notificationPrefs) || Object.keys(notificationPrefs).some((key) => !NOTIFICATION_PREF_KEYS.has(key))) {
+    return false;
+  }
+  return [...NOTIFICATION_PREF_KEYS].every((key) => typeof notificationPrefs[key] === 'boolean');
+}
+
 /** Unimplemented sections fail closed until a canonical validator is added. */
 export function isCanonicalPlayerSection(section: string, value: unknown): boolean {
   if (section === 'profile') return isCanonicalProfileSection(value);
   if (section === 'eggs') return isCanonicalEggsSection(value);
+  if (section === 'settings') return isCanonicalSettingsSection(value);
   return false;
 }
 

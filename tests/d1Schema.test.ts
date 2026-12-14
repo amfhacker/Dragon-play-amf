@@ -95,6 +95,15 @@ function canonicalProfileSection() {
   };
 }
 
+function canonicalSettingsSection() {
+  return {
+    notificationPrefs: { enabled: true, auctions: true, feeding: false, events: true, tasks: true },
+    muted: false,
+    hapticsEnabled: true,
+    dragonMotionEnabled: false,
+  };
+}
+
 test('the fresh D1 migrations apply to SQLite without PostgreSQL-only types or syntax', () => {
   const db = createDb();
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>;
@@ -262,6 +271,7 @@ test('section repository persists only canonical sections and detects stale vers
   const d1 = createD1Adapter(db);
   const profile = canonicalProfileSection();
   const updatedProfile = { ...profile, username: 'Updated Player' };
+  const settings = canonicalSettingsSection();
 
   assert.equal(isCanonicalPlayerSection('profile', profile), true);
   assert.equal(isCanonicalPlayerSection('profile', { ...profile, unlockedSlots: 9 }), false);
@@ -275,14 +285,25 @@ test('section repository persists only canonical sections and detects stale vers
   assert.equal(await savePlayerSection(d1, {
     playerId: 'player-1', section: 'profile', expectedVersion: 1, data: updatedProfile,
   }), true);
+  assert.equal(isCanonicalPlayerSection('settings', settings), true);
+  assert.equal(isCanonicalPlayerSection('settings', { ...settings, wallet: { connected: true, address: 'client' } }), false);
+  assert.equal(isCanonicalPlayerSection('settings', {
+    ...settings, notificationPrefs: { ...settings.notificationPrefs, unknown: true },
+  }), false);
+  assert.equal(await savePlayerSection(d1, {
+    playerId: 'player-1', section: 'settings', expectedVersion: 0, data: settings,
+  }), true);
   await assert.rejects(savePlayerSection(d1, {
     playerId: 'player-1', section: 'stats', expectedVersion: 0, data: { hearts: 300 },
   }), /INVALID_SECTION_DATA/);
 
   const section = await findPlayerSection(d1, 'player-1', 'profile');
+  const settingsSection = await findPlayerSection(d1, 'player-1', 'settings');
   assert.equal(section?.state_version, 2);
   assert.deepEqual(JSON.parse(section?.data_json ?? '{}'), updatedProfile);
-  assert.equal(count(db, 'player_state_sections'), 1);
+  assert.equal(settingsSection?.state_version, 1);
+  assert.deepEqual(JSON.parse(settingsSection?.data_json ?? '{}'), settings);
+  assert.equal(count(db, 'player_state_sections'), 2);
   db.close();
 });
 

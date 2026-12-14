@@ -68,7 +68,6 @@ export function splitGameState(state: GameState): Record<RelationalSectionKey, R
     },
     settings: {
       notificationPrefs: state.notificationPrefs,
-      wallet: state.wallet,
       muted: state.muted,
       hapticsEnabled: state.hapticsEnabled,
       dragonMotionEnabled: state.dragonMotionEnabled,

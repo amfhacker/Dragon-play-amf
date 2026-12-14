@@ -21,12 +21,14 @@ test('splits GameState into eight independently persisted sections', () => {
   assert.deepEqual((sections.alliance.pack), state.pack);
 });
 
-test('profile and eggs validators accept their actual splitGameState output', () => {
+test('profile, eggs, and settings validators accept their actual splitGameState output', () => {
   const sections = splitGameState(createInitialGameState());
 
   assert.equal(isCanonicalPlayerSection('profile', sections.profile), true);
   assert.equal(isCanonicalPlayerSection('eggs', sections.eggs), true);
-  assert.equal(isCanonicalPlayerSection('settings', sections.settings), false);
+  assert.equal(isCanonicalPlayerSection('settings', sections.settings), true);
+  assert.equal(Object.hasOwn(sections.settings, 'wallet'), false);
+  assert.equal(isCanonicalPlayerSection('settings', { ...sections.settings, wallet: { connected: true } }), false);
   assert.equal(isCanonicalPlayerSection('stats', sections.stats), false);
 });
 
