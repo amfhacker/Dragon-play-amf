@@ -21,15 +21,20 @@ test('splits GameState into eight independently persisted sections', () => {
   assert.deepEqual((sections.alliance.pack), state.pack);
 });
 
-test('profile, eggs, and settings validators accept their actual splitGameState output', () => {
+test('seven canonical section validators accept actual splitGameState output and reject malformed data', () => {
   const sections = splitGameState(createInitialGameState());
 
-  assert.equal(isCanonicalPlayerSection('profile', sections.profile), true);
-  assert.equal(isCanonicalPlayerSection('eggs', sections.eggs), true);
-  assert.equal(isCanonicalPlayerSection('settings', sections.settings), true);
+  for (const section of ['profile', 'eggs', 'content', 'market', 'competition', 'stats', 'settings'] as const) {
+    assert.equal(isCanonicalPlayerSection(section, sections[section]), true, `${section} should match its canonical contract`);
+  }
+  assert.equal(isCanonicalPlayerSection('alliance', sections.alliance), false);
   assert.equal(Object.hasOwn(sections.settings, 'wallet'), false);
   assert.equal(isCanonicalPlayerSection('settings', { ...sections.settings, wallet: { connected: true } }), false);
-  assert.equal(isCanonicalPlayerSection('stats', sections.stats), false);
+  assert.equal(isCanonicalPlayerSection('content', { ...sections.content, unexpected: true }), false);
+  assert.equal(isCanonicalPlayerSection('stats', {
+    ...sections.stats,
+    dailyTasks: [{ id: 'bad', progress: 'not-a-number' }],
+  }), false);
 });
 
 test('merges persisted sections back into a base GameState', () => {
@@ -58,7 +63,7 @@ test('merge ignores fields outside each section and cannot override currency or 
   assert.deepEqual(merged.wallet, originalWallet);
 });
 
-test('restores a complete GameState from all eight persisted relational section rows', () => {
+test('round-trips a local GameState fixture through all eight section mappings (not a D1 restore)', () => {
   const state = createInitialGameState();
   const sections = splitGameState(state);
   const rows = (Object.keys(sections) as RelationalSectionKey[]).map((section_key) => ({

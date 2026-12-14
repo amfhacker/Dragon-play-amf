@@ -6,6 +6,8 @@ import test from 'node:test';
 import { createPlayerWithWallet, findPlayerByTelegramId, findPlayerWallet, upsertVerifiedTelegramPlayer } from '../workers/api/db/players.ts';
 import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSections.ts';
 import { isCanonicalEggsSection, isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
+import { createInitialGameState } from '../src/data/gameData.ts';
+import { splitGameState } from '../src/services/relationalStateSections.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -332,6 +334,31 @@ test('section repository persists only canonical sections and detects stale vers
   assert.equal(settingsSection?.state_version, 1);
   assert.deepEqual(JSON.parse(settingsSection?.data_json ?? '{}'), settings);
   assert.equal(count(db, 'player_state_sections'), 2);
+  db.close();
+});
+
+test('seven canonical GameState sections round-trip through local D1 and alliance fails closed', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const sections = splitGameState(createInitialGameState());
+  const supported = ['profile', 'eggs', 'content', 'market', 'competition', 'stats', 'settings'] as const;
+
+  for (const section of supported) {
+    assert.equal(isCanonicalPlayerSection(section, sections[section]), true);
+    assert.equal(await savePlayerSection(d1, {
+      playerId: 'player-1', section, expectedVersion: 0, data: sections[section],
+    }), true);
+    const saved = await findPlayerSection(d1, 'player-1', section);
+    assert.equal(saved?.state_version, 1);
+    assert.deepEqual(JSON.parse(saved?.data_json ?? '{}'), JSON.parse(JSON.stringify(sections[section])));
+  }
+
+  assert.equal(isCanonicalPlayerSection('alliance', sections.alliance), false);
+  await assert.rejects(savePlayerSection(d1, {
+    playerId: 'player-1', section: 'alliance', expectedVersion: 0, data: sections.alliance,
+  }), /INVALID_SECTION_DATA/);
+  assert.equal(count(db, 'player_state_sections'), supported.length);
   db.close();
 });
 
