@@ -7,19 +7,17 @@
 ## ما أُضيف في هذا الجزء
 
 - `GET /api/player/state` و`PUT /api/player/state` محميان بجلسة Worker في cookie `__Host-dragon_session`. يستخرج Worker هوية اللاعب من الجلسة ولا يقبل `playerId` من الطلب.
-- عقد `PUT` محدود بثلاثة إعدادات منطقية فقط: `muted`, `hapticsEnabled`, و`dragonMotionEnabled`. يرفض الحقول الإضافية مثل `wallet` أو الملكيات، ويشترط `Origin` نفسه وحجم body محدودًا.
+- عقد `PUT` محدود بـ`muted`, `hapticsEnabled`, `dragonMotionEnabled` وكائن `notificationPrefs` ذي المفاتيح المنطقية `enabled`, `auctions`, `feeding`, `events`, `tasks`. يرفض الحقول الإضافية مثل `wallet` أو الملكيات، ويشترط `Origin` نفسه وحجم body محدودًا.
 - `GET /api/player/core-state` محمي بالجلسة ويقرأ ملف اللاعب ومحفظته وتنانينه ومخزونه وتفضيلاته من D1 في استعلام واحد. مصدر الهوية هو الجلسة فقط؛ أي `playerId` يرسله العميل يُتجاهل. AMF يُعاد بوحدة `amfCents` الصحيحة، والقراءة لا تكتب شيئًا.
-- يضيف `0002_player_state_api.sql` جدول إصدار عام لحالة اللاعب وجدول إعدادات محدود الأعمدة؛ لا ينقل أي بيانات من Supabase. تُهيأ قيمة الإصدار من أقسام D1 الموجودة، إن وجدت.
+- يضيف `0002_player_state_api.sql` جدول إصدار عام لحالة اللاعب وجدول إعدادات، وتوسّع `0003_player_notification_preferences.sql` الأعمدة لتفضيلات الإشعارات بخيارات افتراضية آمنة؛ لا ينقل أي بيانات من Supabase. تُهيأ قيمة الإصدار من أقسام D1 الموجودة، إن وجدت. لم تُطبّق migration 0003 على D1 الحية.
 - تحفظ العملية عبر D1 `batch()` وCAS على `state_version`. يحمل كل طلب `operationId` و`expectedStateVersion`. يحفظ الإيصال بصمة SHA-256 للطلب والنتيجة؛ إعادة الطلب المطابقة تعيد النتيجة دون زيادة الإصدار، وإعادة استخدام المعرف بمحتوى مختلف تُرفض، والنسخة القديمة تعيد `409 state_conflict` مع الإصدار/الإعدادات الحالية.
 - لا يكتب مسارا القراءة والتفضيلات إلى المحفظة أو `wallet_ledger`. نُفذ intent واحد للإطعام؛ بقية العمليات الاقتصادية والكتابة الكاملة لحالة اللعبة ما زالت غير منفذة.
 
 ## الاختبارات المحلية
 
-- `npm test`: **85/85** ناجحة، وتشمل قراءة الحالة الأساسية من اللاعب الموثق في D1، وتجاهل `playerId` المرسل من العميل، وقراءة المحفظة والتنانين والمخزون والتفضيلات.
-- `npm run test:d1`: **9/9** ناجحة، وتشمل تطبيق migration 0001 و0002 على SQLite واختبارات حزمة اللاعب الجديد.
-- `npm run lint`: ناجح.
-- `npm run build`: ناجح؛ توجد تحذيرات غير مانعة عن حجم حزمة JavaScript (نحو 1.04 MB قبل gzip) وعن إعداد Vite الحالي.
-- `npm run cf:dry-run`: ناجح ويعرض binding D1 `dragon-amf-dev` وStatic Assets و`APP_ENV=dev`.
+- آخر تحقق محلي مسجل: `npm test` **99/99**، و`npm run test:d1` **11/11** على SQLite محلي/في الذاكرة، بما فيها اختبار upgrade يحفظ إعدادات لاعب قديم ويضيف defaults للإشعارات.
+- `npm run lint` ناجح، و`npm run build` ناجح؛ توجد تحذيرات غير مانعة عن حجم حزمة JavaScript (نحو 1.04 MB قبل gzip) وعن إعداد Vite الحالي.
+- `npm run cf:dry-run` ناجح ويعرض binding D1 `dragon-amf-dev` وStatic Assets و`APP_ENV=dev`.
 
 هذه الاختبارات المحلية لا تعني اكتمال قبول المرحلة أو جاهزية اللاعب.
 
@@ -64,7 +62,7 @@
 | المهام والمطالبات | `dailyTasks` وحقول `claimed*` و`usedPromoCodes` | تعريفات ومطالبات خادمية بإصدارات وقيود منع تكرار؛ لا تكفي flags محلية |
 | التقدم | `treasury`, `tournament`, `league`, `battlePass`, `stats`, `activeBuffs`, `godCards` | جداول/قراءات خادمية حسب المجال؛ قيم المكافآت والتوقيت تحسب من قواعد موثوقة |
 | المجتمع والسوق | `pack`, `marketListings`, `activeEscrowBids` | أنظمة مشتركة منفصلة؛ تبقى خارج هذا القطع حتى اكتمال الملكية والتسوية |
-| التفضيلات | `muted`, `hapticsEnabled`, `dragonMotionEnabled` | `player_settings` الحالي؛ لا أثر اقتصادي لها |
+| التفضيلات | `muted`, `hapticsEnabled`, `dragonMotionEnabled`, `notificationPrefs` | `player_settings` مع migration 0003 محليًا؛ لا أثر اقتصادي لها |
 
 تهيئة D1 الحالية لا تكافئ `GameState` كاملة في React. onboarding في Worker ينشئ المحفظة الابتدائية وثلاثة تنانين بداية بمستويات 1 و2 و3، لكنه لا يهيئ لوحة البيض والمهام والمحتوى والإحصاءات كاملة. معرّفات التنانين الثابتة في عميل React لا تصلح كمفاتيح عالمية في D1؛ ينشئ الخادم معرّفات مستقلة لكل لاعب.
 
@@ -239,3 +237,14 @@
 - **الاختبارات المحلية:** `npm test` **98/98**، و`npm run test:d1` **10/10**؛ نجح `npm run lint` و`npm run build` و`npm run cf:dry-run` و`git diff --check`. بقيت تحذيرات Vite/Wrangler وحجم chunk غير مانعة.
 - **البيئة وD1:** لم يحدث نشر أو health check حي جديد؛ dry-run فقط أكد `DB=dragon-amf-dev` و`APP_ENV=dev`. لم تحدث قراءة أو كتابة إلى Cloudflare D1 الحية؛ اختبارات D1 تستخدم SQLite محليًا وفي الذاكرة. لا bootstrap أو seed أو intent أو migration أو اتصال بـSupabase، ولم تُقرأ قيمة secret.
 - **بوابات القبول والمخاطر والخطوة التالية:** اجتاز الاختبار منع تجاوز مفاتيح الأقسام المجاورة فقط. ما زالت القيم nested بحاجة إلى مخططات canonical موثوقة، ومعظم الأقسام غير مدعوم، ولا توجد استعادة React كاملة أو round-trip من D1، كما تظل مصادقة Telegram WebView والـintents الناقصة مفتوحة. لا تتغير الجاهزية ولا تبدأ المرحلة 5. التالي: الاستمرار في عقود المجالات بحذر ثم بناء adapter لا يدمج أي JSON قبل تحقق القسم كاملًا.
+
+
+## سجل 2026-12-14 — حفظ notificationPrefs بعقد محدود في D1 محليًا
+
+- **الهدف والحالة قبل/بعد:** كان عقد `/api/player/state` يحفظ ثلاثة إعدادات عرض فقط، بينما يحتوي `splitGameState()` على `notificationPrefs` منطقية. أُضيفت أعمدة D1 وإدخال/قراءة/تحقق API لهذه التفضيلات، وأصبح DTO وعميل core-state يعيدان القيم الخمس. الحالة قبل/بعد ما زالت `restoration: partial` والمرحلة 4 مفتوحة؛ لا يعني دعم التفضيلات استعادة GameState أو جاهزية اللعب.
+- **الفرع وGit:** `feat/rebuild-body-soul`؛ commit الشفرة `2f538dde9415ca890b0497a85f81c93e1edafee6` (`feat: persist notification preferences in D1`). لا تغيير على `main`.
+- **الملفات والعقود:** أضيفت `migrations/d1/0003_player_notification_preferences.sql` بأعمدة `notification_enabled`, `notification_auctions`, `notification_feeding`, `notification_events`, `notification_tasks` وقيود Boolean/default=1؛ توسعت `workers/api/db/playerState.ts`, `workers/api/db/playerCoreState.ts`, `workers/api/index.ts` و`src/services/workerPlayerCoreState.ts`. يقبل PUT فقط هذه المفاتيح المنطقية الخمسة داخل `notificationPrefs` (أو subset صالح منها) إضافةً إلى التفضيلات الثلاث القائمة، ويرفض المفتاح/القيمة غير الصحيحة؛ يتم دمج الـsubset مع الإعدادات الحالية. جرى تطبيع ترتيب المفاتيح المتداخلة في payload hashing حتى يعيد retry ذو JSON key order مختلف النتيجة نفسها دون كتابة إضافية. الاختبارات المعدلة: `tests/d1Schema.test.ts`, `tests/workerPlayerState.test.ts`, `tests/workerPlayerCoreState.test.ts`. لا تغير أرصدة أو ledger أو ملكيات، ولا تستورد أي بيانات من Supabase.
+- **الفحوص المحلية:** `npm test` **99/99**؛ `npm run test:d1` **11/11** على SQLite محلي/في الذاكرة. يتضمن الاختبار الجديد تطبيق migration 0003 فوق مخطط 0001/0002 مع player_settings قائم، وإثبات الحفاظ على القيم القديمة وإضافة defaults للإشعارات. `npm run lint`, `npm run build`, `npm run cf:dry-run`, و`git diff --check` ناجحة. تحذيرا Vite وحجم حزمة JavaScript غير مانعين.
+- **البيئة وDeployment ID:** لم يُنشر Worker أو assets ولم تُطبّق migration 0003 على Cloudflare D1 الحية؛ لا يوجد Deployment ID جديد. `cf:dry-run` محلي وأكد `DB=dragon-amf-dev` و`APP_ENV=dev`. لم يُعد فحص health بعد هذه التغييرات؛ آخر Deployment موثق يبقى `958b0886-dba8-4f5d-804d-f6e4c6153060` (Version `3c97b801-801a-4132-81cc-4cbed46e4b13`).
+- **D1 وعمليات الكتابة:** اختبارات SQLite المحلية كتبت إلى قاعدة مؤقتة فقط، بما فيها migration upgrade. لا قراءة ولا كتابة إلى Cloudflare D1 الحية في هذه الدفعة؛ لا bootstrap أو seed أو طلب مصادق أو intent حي، ولا تغيير على Supabase أو secrets. قبل نشر Worker الذي يقرأ الأعمدة الجديدة، يلزم تطبيق migration 0003 على `dragon-amf-dev` فقط والتحقق من نجاحها، ثم نشر الكود إلى الفرع/البيئة التطويرية المقصودين. لم يُنفذ ذلك بعد.
+- **بوابات القبول والمخاطر والخطوة التالية:** اجتازت الدفعة مخطط الإشعارات وقراءة/كتابة محلية ورفض البيانات غير الصالحة وreplay مع اختلاف ترتيب المفاتيح؛ لا تعني اختبارات SQLite قبول live D1. لم تُربط كتابة التفضيلات بواجهة إعدادات React، ولا تُدمج preferences في GameState أو restore adapter. مصادقة Telegram WebView وقراءة الحالة الكاملة من D1 وربط React وintents المتبقية واختبارات round-trip والتزامن/التكرار ما زالت مفتوحة. الخطوة التالية: دفع commit بعد تحديث هذا السجل وصفحة Notion المرجعية نفسها؛ ثم إن تقرر النشر لاحقًا فالتسلسل هو migration إضافية في dev، تحققها، ثم deploy وفحوص GET/health، دون bootstrap أو كتابة مصادقة إضافية بلا تفويض محدد. لا تبدأ المرحلة 5 ولا تعلن `restoration: ready` أو جاهزية اللعب الحقيقي.
