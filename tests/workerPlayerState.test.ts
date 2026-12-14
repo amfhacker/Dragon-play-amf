@@ -111,6 +111,69 @@ function stateRequest(env: Env, cookie: string, body: Record<string, unknown>, o
   }), env);
 }
 
+test('core state reads wallet, dragons, inventory, and preferences from the authenticated D1 player only', async () => {
+  const db = makeDatabase();
+  const d1 = makeD1(db);
+  const env = makeEnv(d1);
+  const unauthenticated = await worker.fetch(new Request(`${URL}/api/player/core-state`), env);
+  assert.equal(unauthenticated.status, 401);
+
+  const owner = await createPlayer(env, 918270010);
+  const other = await createPlayer(env, 918270011);
+  db.prepare('UPDATE player_wallets SET corn_units = 321, amf_cents = 875 WHERE player_id = ?').run(owner.playerId);
+  db.prepare(
+    `INSERT INTO inventory (player_id, item_key, quantity_units, payload_json)
+     VALUES (?, 'egg_4', 2, '{"source":"test"}')`,
+  ).run(owner.playerId);
+
+  const response = await worker.fetch(new Request(
+    `${URL}/api/player/core-state?playerId=${encodeURIComponent(other.playerId)}`,
+    { headers: { cookie: `${COOKIE_NAME}=${owner.cookie}` } },
+  ), env);
+  assert.equal(response.status, 200);
+  const payload = await response.json() as {
+    ok: boolean;
+    coreState: {
+      schemaVersion: number;
+      stateVersion: number;
+      profile: { username: string | null };
+      wallet: { cornUnits: number; amfCents: number };
+      dragons: Array<{ id: string; level: number; payload: { feedsRequired: number } }>;
+      inventory: Array<{ itemKey: string; quantityUnits: number; payload: { source: string } }>;
+      preferences: { muted: boolean; hapticsEnabled: boolean; dragonMotionEnabled: boolean };
+    };
+  };
+  assert.equal(payload.ok, true);
+  assert.equal(payload.coreState.schemaVersion, 1);
+  assert.equal(payload.coreState.stateVersion, 0);
+  assert.equal(payload.coreState.profile.username, 'state_918270010');
+  assert.deepEqual(payload.coreState.wallet, {
+    cornUnits: 321,
+    starsUnits: 12,
+    amfCents: 875,
+    allianceCoinUnits: 0,
+    medalUnits: 47,
+  });
+  assert.deepEqual(payload.coreState.dragons.map((dragon) => dragon.level), [1, 2, 3]);
+  assert.ok(payload.coreState.dragons.every((dragon) => dragon.payload.feedsRequired > 0));
+  assert.ok(payload.coreState.dragons.every((dragon) => Boolean(
+    db.prepare('SELECT 1 FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1')
+      .get(owner.playerId, dragon.id),
+  )));
+  assert.ok(payload.coreState.dragons.every((dragon) => !db.prepare(
+    'SELECT 1 FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1',
+  ).get(other.playerId, dragon.id)));
+  assert.deepEqual(payload.coreState.inventory, [
+    { itemKey: 'egg_4', quantityUnits: 2, payload: { source: 'test' } },
+  ]);
+  assert.deepEqual(payload.coreState.preferences, {
+    muted: false,
+    hapticsEnabled: true,
+    dragonMotionEnabled: false,
+  });
+  db.close();
+});
+
 test('player state API requires a session and returns safe default preferences only', async () => {
   const db = makeDatabase();
   const d1 = makeD1(db);

@@ -1,5 +1,6 @@
 import { findAuthenticatedPlayer, issuePlayerSession, revokePlayerSession } from './db/sessions.ts';
 import { upsertVerifiedTelegramPlayer } from './db/players.ts';
+import { readPlayerCoreState } from './db/playerCoreState.ts';
 import { readPlayerState, savePlayerPreferences } from './db/playerState.ts';
 import type { D1Database } from './db/types.ts';
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
@@ -153,6 +154,18 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       }
       return json({ ok: false, error: 'bootstrap_failed' }, 500);
     }
+  }
+
+  if (pathname === '/api/player/core-state') {
+    if (request.method !== 'GET') return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET' });
+    if (!env.DB) return json({ ok: false, error: 'service_unavailable' }, 503);
+    const token = sessionCookieToken(request);
+    if (!token) return json({ ok: false, error: 'unauthorized' }, 401);
+    const player = await findAuthenticatedPlayer(env.DB, token);
+    if (!player) return json({ ok: false, error: 'unauthorized' }, 401);
+    const coreState = await readPlayerCoreState(env.DB, player.id);
+    if (!coreState) return json({ ok: false, error: 'state_unavailable' }, 409);
+    return json({ ok: true, coreState });
   }
 
   if (pathname === '/api/player/state') {
