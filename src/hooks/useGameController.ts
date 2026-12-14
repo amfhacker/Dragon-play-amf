@@ -73,9 +73,8 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
-import { getSocialPersistenceService, type SocialSnapshot } from '../services/socialPersistenceService';
+import type { SocialSnapshot } from '../services/socialPersistenceService';
 import {
-  getRelationalPlayerStateService,
   type RelationalStateLoadResult,
   type RelationalStateSaveResult,
 } from '../services/relationalPlayerStateService';
@@ -200,10 +199,10 @@ function playReceiptHaptic(haptic?: HapticKind) {
 export function useGameController() {
   const [initialLoaded] = useState(() => loadSavedState());
   const [playerSaveService] = useState(() =>
-    getRelationalPlayerStateService() ?? {
-      load: async (): Promise<RelationalStateLoadResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
-      save: async (): Promise<RelationalStateSaveResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
-    },
+    ({
+      load: async (_playerId: string | null): Promise<RelationalStateLoadResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
+      save: async (_playerId: string | null, _state: GameState, _version: number | null): Promise<RelationalStateSaveResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
+    }),
   );
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
@@ -230,7 +229,7 @@ export function useGameController() {
     () => getLocalNotificationPermissionState()
   );
 
-  // Transient session state; durable state is loaded from Supabase.
+  // Telegram identity remains display-only until D1-backed GameState is wired.
   const [tgUserInfo] = useState<{ id?: number; username?: string } | null>(() => {
     const u = getTelegramUser();
     return u ? { id: u.id, username: u.username } : null;
@@ -341,7 +340,6 @@ export function useGameController() {
   const cloudPlayerIdRef = useRef<string | null>(null);
   const cloudStateVersionRef = useRef<number | null>(null);
   const cloudSaveReadyRef = useRef(false);
-  const [socialPersistence] = useState(() => getSocialPersistenceService());
   const allianceDirectoryRef = useRef<RealAllianceDirectoryItem[]>(allianceDirectory);
   allianceDirectoryRef.current = allianceDirectory;
   const persistSocialSnapshot = useCallback((patch: Partial<SocialSnapshot>) => {
@@ -353,9 +351,7 @@ export function useGameController() {
     saveTransientAuctions(snapshot.auctions);
     saveTransientAuctionMarkets(snapshot.auctionMarkets);
     saveTransientAlliances(snapshot.allianceDirectory);
-    const playerId = cloudPlayerIdRef.current;
-    if (socialPersistence && playerId) void socialPersistence.save(playerId, snapshot).catch(() => undefined);
-  }, [socialPersistence]);
+  }, []);
   const lastAllianceDonateAtRef = useRef<number>(0);
   const prevReadyTaskIdsRef = useRef<Set<string>>(
     new Set(
@@ -804,7 +800,7 @@ export function useGameController() {
     }
   }, [playerSaveService]);
 
-  // Telegram initialization is transient; save data remains cloud-backed.
+  // Telegram data is display-only here; only the Worker validates identity.
   useEffect(() => {
     const cleanup = initTelegramWebApp();
     const tgUser = getTelegramUser();
@@ -825,66 +821,15 @@ export function useGameController() {
 
   useEffect(() => {
     let cancelled = false;
-
-    void bootstrapTelegramSession()
-      .then(async (bootstrap) => {
-        if (!bootstrap || cancelled) return;
-
-        const cloud = await playerSaveService.load(bootstrap.profileId);
-        if (cancelled) return;
-
-        cloudPlayerIdRef.current = bootstrap.profileId;
-        if (socialPersistence) {
-          try {
-            const social = await socialPersistence.load(bootstrap.profileId);
-            if (cancelled) return;
-            if (social.auctions.length > 0) {
-              setLiveAuctions(social.auctions);
-              liveAuctionsRef.current = social.auctions;
-            }
-            if (social.auctionMarkets.length > 0) {
-              setAuctionMarkets(social.auctionMarkets);
-              auctionMarketsRef.current = social.auctionMarkets;
-            }
-            if (social.allianceDirectory.length > 0) {
-              setAllianceDirectory(social.allianceDirectory);
-              allianceDirectoryRef.current = social.allianceDirectory;
-            }
-          } catch {
-            // Social state falls back to the in-memory initial snapshot until Supabase is available.
-          }
-        }
-        if (cloud.kind === 'found') {
-          cloudStateVersionRef.current = cloud.stateVersion;
-          const restored = writeCompactedSave(cloud.gameState);
-          latestStateRef.current = restored;
-          setState(restored);
-          setHasSave(true);
-          dirtySaveRef.current = false;
-        } else if (cloud.kind === 'empty') {
-          cloudStateVersionRef.current = null;
-        } else {
-          cloudPlayerIdRef.current = null;
-          return;
-        }
-
-        cloudSaveReadyRef.current = true;
-        if (cloud.kind === 'empty') flushSaveNow(latestStateRef.current);
-        try {
-          const chain = await fetchAdChainState();
-          if (!cancelled) setAdChain(chain);
-        } catch {
-          // AdsGram chain can be refreshed from the UI after session setup.
-        }
-      })
-      .catch(() => {
-        // Keep the local save playable when Telegram/Supabase setup is incomplete.
-      });
-
+    // Establish/validate the HttpOnly Worker session only. Never load or save a
+    // GameState snapshot until the D1 round-trip and server intents are complete.
+    void bootstrapTelegramSession().then(() => {
+      if (cancelled) return;
+    });
     return () => {
       cancelled = true;
     };
-  }, [flushSaveNow, playerSaveService, socialPersistence]);
+  }, []);
 
   // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
   useEffect(() => {

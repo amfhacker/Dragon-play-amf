@@ -1,55 +1,66 @@
-import { getSupabaseBrowserClient } from './supabaseClient';
 import { getTelegramRawInitData } from '../utils/telegram';
 import { buildTelegramBootstrapRequest } from './telegramSessionRequest';
 
 export interface TelegramBootstrapResult {
   ok: true;
-  profileId: string;
-  binding: 'create' | 'update';
+  playerId: string;
+  source: 'existing-session' | 'telegram-bootstrap';
+  expiresAt?: string;
 }
 
-interface TelegramBootstrapErrorResponse {
-  ok?: false;
-  code?: string;
+interface SessionPayload {
+  ok?: boolean;
+  player?: { id?: unknown };
+  expiresAt?: unknown;
 }
 
-export async function bootstrapTelegramSession(): Promise<TelegramBootstrapResult | null> {
-  const initData = getTelegramRawInitData();
-  const supabase = getSupabaseBrowserClient();
-  if (!initData || !supabase) return null;
+type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-  const current = await supabase.auth.getSession();
-  let session = current.data.session;
-  if (!session) {
-    const anonymous = await supabase.auth.signInAnonymously();
-    if (anonymous.error || !anonymous.data.session) return null;
-    session = anonymous.data.session;
-  }
-
-  const request = buildTelegramBootstrapRequest(initData, session.access_token);
-  if (!request) return null;
-
-  const response = await fetch('/api/telegram/bootstrap', {
-    method: 'POST',
-    headers: request.headers,
-    body: request.body,
-  });
-
-  let payload: TelegramBootstrapResult | TelegramBootstrapErrorResponse | null = null;
+async function readAuthenticatedSession(response: Response): Promise<TelegramBootstrapResult | null> {
+  if (!response.ok) return null;
+  let payload: SessionPayload;
   try {
-    payload = (await response.json()) as TelegramBootstrapResult | TelegramBootstrapErrorResponse;
+    payload = (await response.json()) as SessionPayload;
   } catch {
-    // Keep the generic status below when the server does not return JSON.
-  }
-
-  if (!response.ok || !payload?.ok) {
-    const code = payload && 'code' in payload ? payload.code : undefined;
-    console.warn('[telegram bootstrap] request failed', {
-      status: response.status,
-      code,
-    });
     return null;
   }
+  if (payload.ok !== true || typeof payload.player?.id !== 'string' || !payload.player.id) return null;
+  return {
+    ok: true,
+    playerId: payload.player.id,
+    source: 'existing-session',
+    ...(typeof payload.expiresAt === 'string' ? { expiresAt: payload.expiresAt } : {}),
+  };
+}
 
-  return payload;
+export async function bootstrapTelegramSession(
+  fetcher: FetchLike = fetch,
+  getInitData: () => string | null = getTelegramRawInitData,
+): Promise<TelegramBootstrapResult | null> {
+  try {
+    const current = await fetcher('/api/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    });
+    const authenticated = await readAuthenticatedSession(current);
+    if (authenticated) return authenticated;
+    if (current.status !== 401) return null;
+
+    const initData = getInitData();
+    if (!initData) return null;
+    const request = buildTelegramBootstrapRequest(initData);
+    if (!request) return null;
+
+    const response = await fetcher('/api/telegram/bootstrap', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: request.headers,
+      body: request.body,
+    });
+    const bootstrap = await readAuthenticatedSession(response);
+    return bootstrap ? { ...bootstrap, source: 'telegram-bootstrap' } : null;
+  } catch {
+    return null;
+  }
 }
