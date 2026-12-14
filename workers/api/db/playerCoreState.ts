@@ -29,6 +29,13 @@ export interface PlayerCoreStateSnapshot {
     muted: boolean;
     hapticsEnabled: boolean;
     dragonMotionEnabled: boolean;
+    notificationPrefs: {
+      enabled: boolean;
+      auctions: boolean;
+      feeding: boolean;
+      events: boolean;
+      tasks: boolean;
+    };
   };
 }
 
@@ -44,6 +51,11 @@ interface PlayerCoreStateRow {
   muted: number;
   haptics_enabled: number;
   dragon_motion_enabled: number;
+  notification_enabled: number;
+  notification_auctions: number;
+  notification_feeding: number;
+  notification_events: number;
+  notification_tasks: number;
   dragons_json: string;
   inventory_json: string;
   sections_json: string;
@@ -91,6 +103,11 @@ export async function readPlayerCoreState(
             COALESCE(s.muted, 0) AS muted,
             COALESCE(s.haptics_enabled, 1) AS haptics_enabled,
             COALESCE(s.dragon_motion_enabled, 0) AS dragon_motion_enabled,
+            COALESCE(s.notification_enabled, 1) AS notification_enabled,
+            COALESCE(s.notification_auctions, 1) AS notification_auctions,
+            COALESCE(s.notification_feeding, 1) AS notification_feeding,
+            COALESCE(s.notification_events, 1) AS notification_events,
+            COALESCE(s.notification_tasks, 1) AS notification_tasks,
             COALESCE((
               SELECT json_group_array(json_object(
                 'id', d.id, 'name', d.name, 'skin', d.skin, 'rarity', d.rarity,
@@ -162,6 +179,13 @@ export async function readPlayerCoreState(
       muted: Number(row.muted) === 1,
       hapticsEnabled: Number(row.haptics_enabled) === 1,
       dragonMotionEnabled: Number(row.dragon_motion_enabled) === 1,
+      notificationPrefs: {
+        enabled: Number(row.notification_enabled) === 1,
+        auctions: Number(row.notification_auctions) === 1,
+        feeding: Number(row.notification_feeding) === 1,
+        events: Number(row.notification_events) === 1,
+        tasks: Number(row.notification_tasks) === 1,
+      },
     },
   };
 }

@@ -2,7 +2,8 @@ import { findAuthenticatedPlayer, issuePlayerSession, revokePlayerSession } from
 import { upsertVerifiedTelegramPlayer } from './db/players.ts';
 import { readPlayerCoreState } from './db/playerCoreState.ts';
 import { feedDragon } from './db/feedDragon.ts';
-import { readPlayerState, savePlayerPreferences } from './db/playerState.ts';
+import { isNotificationPreferencesPatch, readPlayerState, savePlayerPreferences } from './db/playerState.ts';
+import type { PlayerPreferencesPatch } from './db/playerState.ts';
 import type { D1Database } from './db/types.ts';
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
 
@@ -273,11 +274,16 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     }
 
     const preferences = input.preferences as Record<string, unknown>;
-    const allowedPreferences = new Set(['muted', 'hapticsEnabled', 'dragonMotionEnabled']);
+    const allowedPreferences = new Set(['muted', 'hapticsEnabled', 'dragonMotionEnabled', 'notificationPrefs']);
     const entries = Object.entries(preferences);
     if (
       entries.length === 0 ||
-      entries.some(([key, value]) => !allowedPreferences.has(key) || typeof value !== 'boolean')
+      entries.some(([key, value]) => {
+        if (!allowedPreferences.has(key)) return true;
+        return key === 'notificationPrefs'
+          ? !isNotificationPreferencesPatch(value)
+          : typeof value !== 'boolean';
+      })
     ) {
       return json({ ok: false, error: 'invalid_preferences' }, 400);
     }
@@ -286,7 +292,7 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       playerId: player.id,
       operationId: input.operationId,
       expectedStateVersion: Number(input.expectedStateVersion),
-      preferences: preferences as { muted?: boolean; hapticsEnabled?: boolean; dragonMotionEnabled?: boolean },
+      preferences: preferences as PlayerPreferencesPatch,
     });
     if (result.kind === 'operation_id_reused') {
       return json({ ok: false, error: 'operation_id_reused' }, 409);

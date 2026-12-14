@@ -35,6 +35,13 @@ export interface PlayerCoreStateSnapshot {
     muted: boolean;
     hapticsEnabled: boolean;
     dragonMotionEnabled: boolean;
+    notificationPrefs: {
+      enabled: boolean;
+      auctions: boolean;
+      feeding: boolean;
+      events: boolean;
+      tasks: boolean;
+    };
   };
 }
 
@@ -88,10 +95,17 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
   if (!isRecord(value.restoration) || value.restoration.status !== 'ready' ||
       !isStringArray(value.restoration.supportedDomains) ||
       !Array.isArray(value.restoration.missingDomains) || value.restoration.missingDomains.length !== 0) return null;
-  if (!isRecord(value.preferences) ||
-      typeof value.preferences.muted !== 'boolean' ||
-      typeof value.preferences.hapticsEnabled !== 'boolean' ||
-      typeof value.preferences.dragonMotionEnabled !== 'boolean') return null;
+  const preferences = value.preferences;
+  if (!isRecord(preferences) ||
+      typeof preferences.muted !== 'boolean' ||
+      typeof preferences.hapticsEnabled !== 'boolean' ||
+      typeof preferences.dragonMotionEnabled !== 'boolean' ||
+      !isRecord(preferences.notificationPrefs)) return null;
+  const notificationPrefs = preferences.notificationPrefs;
+  const notificationKeys = ['enabled', 'auctions', 'feeding', 'events', 'tasks'];
+  if (Object.keys(notificationPrefs).length !== notificationKeys.length ||
+      Object.keys(notificationPrefs).some((key) => !notificationKeys.includes(key)) ||
+      notificationKeys.some((key) => typeof notificationPrefs[key] !== 'boolean')) return null;
 
   return {
     schemaVersion: 1,
@@ -113,9 +127,16 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
       missingDomains: [],
     },
     preferences: {
-      muted: value.preferences.muted,
-      hapticsEnabled: value.preferences.hapticsEnabled,
-      dragonMotionEnabled: value.preferences.dragonMotionEnabled,
+      muted: preferences.muted,
+      hapticsEnabled: preferences.hapticsEnabled,
+      dragonMotionEnabled: preferences.dragonMotionEnabled,
+      notificationPrefs: {
+        enabled: notificationPrefs.enabled as boolean,
+        auctions: notificationPrefs.auctions as boolean,
+        feeding: notificationPrefs.feeding as boolean,
+        events: notificationPrefs.events as boolean,
+        tasks: notificationPrefs.tasks as boolean,
+      },
     },
   };
 }

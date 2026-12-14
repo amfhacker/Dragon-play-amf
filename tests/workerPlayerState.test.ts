@@ -10,6 +10,7 @@ const root = join(import.meta.dirname, '..');
 const migration = [
   readFileSync(join(root, 'migrations/d1/0001_core.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0002_player_state_api.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0003_player_notification_preferences.sql'), 'utf8'),
 ].join('\n');
 const BOT_TOKEN = 'test-bot-token-never-a-real-secret';
 const URL = 'https://example.test';
@@ -165,7 +166,10 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
         eggs?: { stateVersion: number; data: { eggQueue: string[] } };
       };
       restoration: { status: 'partial'; supportedDomains: string[]; missingDomains: string[] };
-      preferences: { muted: boolean; hapticsEnabled: boolean; dragonMotionEnabled: boolean };
+      preferences: {
+        muted: boolean; hapticsEnabled: boolean; dragonMotionEnabled: boolean;
+        notificationPrefs: { enabled: boolean; auctions: boolean; feeding: boolean; events: boolean; tasks: boolean };
+      };
     };
   };
   assert.equal(payload.ok, true);
@@ -199,6 +203,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
     muted: false,
     hapticsEnabled: true,
     dragonMotionEnabled: false,
+    notificationPrefs: { enabled: true, auctions: true, feeding: true, events: true, tasks: true },
   });
   assert.equal(payload.coreState.restoration.status, 'partial');
   assert.ok(payload.coreState.restoration.missingDomains.includes('react-game-state-round-trip-adapter'));
@@ -411,7 +416,10 @@ test('player state API requires a session and returns safe default preferences o
   assert.deepEqual(await response.json(), {
     ok: true,
     stateVersion: 0,
-    settings: { muted: false, hapticsEnabled: true, dragonMotionEnabled: false },
+    settings: {
+      muted: false, hapticsEnabled: true, dragonMotionEnabled: false,
+      notificationPrefs: { enabled: true, auctions: true, feeding: true, events: true, tasks: true },
+    },
   });
   db.close();
 });
@@ -424,14 +432,21 @@ test('preference save is versioned and idempotent and cannot write wallet state'
   const body = {
     operationId: 'settings-operation-0001',
     expectedStateVersion: 0,
-    preferences: { muted: true, hapticsEnabled: false },
+    preferences: {
+      muted: true,
+      hapticsEnabled: false,
+      notificationPrefs: { enabled: false, auctions: true, feeding: false, events: true, tasks: false },
+    },
   };
   const saved = await stateRequest(env, cookie, body);
   assert.equal(saved.status, 200);
   assert.deepEqual(await saved.json(), {
     ok: true,
     stateVersion: 1,
-    settings: { muted: true, hapticsEnabled: false, dragonMotionEnabled: false },
+    settings: {
+      muted: true, hapticsEnabled: false, dragonMotionEnabled: false,
+      notificationPrefs: { enabled: false, auctions: true, feeding: false, events: true, tasks: false },
+    },
     replayed: false,
   });
 
@@ -440,7 +455,10 @@ test('preference save is versioned and idempotent and cannot write wallet state'
   assert.deepEqual(await replay.json(), {
     ok: true,
     stateVersion: 1,
-    settings: { muted: true, hapticsEnabled: false, dragonMotionEnabled: false },
+    settings: {
+      muted: true, hapticsEnabled: false, dragonMotionEnabled: false,
+      notificationPrefs: { enabled: false, auctions: true, feeding: false, events: true, tasks: false },
+    },
     replayed: true,
   });
   assert.equal(Number((db.prepare("SELECT COUNT(*) AS n FROM operation_receipts WHERE player_id = ? AND operation_type = 'player.preferences.update'").get(playerId) as { n: number }).n), 1);
@@ -454,6 +472,26 @@ test('preference save is versioned and idempotent and cannot write wallet state'
   });
   assert.equal(attemptedWalletWrite.status, 400);
   assert.equal((await attemptedWalletWrite.json() as { error: string }).error, 'invalid_preferences');
+  const invalidNotificationPreference = await stateRequest(env, cookie, {
+    operationId: 'settings-invalid-notification-0001',
+    expectedStateVersion: 1,
+    preferences: { notificationPrefs: { events: 'yes', wallet: true } },
+  });
+  assert.equal(invalidNotificationPreference.status, 400);
+  assert.equal((await invalidNotificationPreference.json() as { error: string }).error, 'invalid_preferences');
+
+  const reorderedRetry = await stateRequest(env, cookie, {
+    operationId: body.operationId,
+    expectedStateVersion: body.expectedStateVersion,
+    preferences: {
+      notificationPrefs: { tasks: false, events: true, feeding: false, auctions: true, enabled: false },
+      hapticsEnabled: false,
+      muted: true,
+    },
+  });
+  assert.equal(reorderedRetry.status, 200);
+  assert.equal((await reorderedRetry.json() as { replayed: boolean }).replayed, true);
+  assert.equal(Number((db.prepare('SELECT notification_events FROM player_settings WHERE player_id = ? LIMIT 1').get(playerId) as { notification_events: number }).notification_events), 1);
   db.close();
 });
 
@@ -487,7 +525,10 @@ test('state version conflict and operation ID reuse are rejected without overwri
     ok: false,
     error: 'state_conflict',
     stateVersion: 1,
-    settings: { muted: true, hapticsEnabled: true, dragonMotionEnabled: false },
+    settings: {
+      muted: true, hapticsEnabled: true, dragonMotionEnabled: false,
+      notificationPrefs: { enabled: true, auctions: true, feeding: true, events: true, tasks: true },
+    },
   });
   db.close();
 });

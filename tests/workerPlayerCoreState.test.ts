@@ -12,7 +12,10 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     inventory: [],
     sections: {},
     restoration: { status: 'ready', supportedDomains: ['all-game-state'], missingDomains: [] },
-    preferences: { muted: false, hapticsEnabled: true, dragonMotionEnabled: false },
+    preferences: {
+      muted: false, hapticsEnabled: true, dragonMotionEnabled: false,
+      notificationPrefs: { enabled: true, auctions: true, feeding: true, events: true, tasks: true },
+    },
     ...overrides,
   };
 }
@@ -59,10 +62,17 @@ test('core-state client rejects unknown schema and malformed ready snapshots', a
   const unknownSection = await readReadyPlayerCoreState(async () => response(snapshot({
     sections: { forged: { stateVersion: 1, data: {} } },
   })));
+  const invalidNotificationPrefs = await readReadyPlayerCoreState(async () => response(snapshot({
+    preferences: {
+      muted: false, hapticsEnabled: true, dragonMotionEnabled: false,
+      notificationPrefs: { enabled: true, auctions: true, feeding: 'yes', events: true, tasks: true },
+    },
+  })));
 
   assert.deepEqual(unknownSchema, { kind: 'unavailable', reason: 'unsupported-schema' });
   assert.deepEqual(malformed, { kind: 'unavailable', reason: 'invalid-response' });
   assert.deepEqual(unknownSection, { kind: 'unavailable', reason: 'invalid-response' });
+  assert.deepEqual(invalidNotificationPrefs, { kind: 'unavailable', reason: 'invalid-response' });
 });
 
 test('core-state client distinguishes unauthorized, HTTP, network, and invalid JSON responses', async () => {

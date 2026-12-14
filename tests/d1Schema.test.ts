@@ -9,10 +9,12 @@ import { isCanonicalEggsSection, isCanonicalPlayerSection } from '../workers/api
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 
 const root = join(import.meta.dirname, '..');
-const migration = [
+const legacyMigration = [
   readFileSync(join(root, 'migrations/d1/0001_core.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0002_player_state_api.sql'), 'utf8'),
 ].join('\n');
+const notificationMigration = readFileSync(join(root, 'migrations/d1/0003_player_notification_preferences.sql'), 'utf8');
+const migration = [legacyMigration, notificationMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -114,6 +116,32 @@ test('the fresh D1 migrations apply to SQLite without PostgreSQL-only types or s
     'player_state_sections', 'player_state_meta', 'player_settings', 'player_dragons', 'inventory', 'missions', 'player_missions',
     'admin_roles', 'admin_audit_log',
   ]) assert.equal(names.has(name), true, `missing D1 table ${name}`);
+  const settingsColumns = db.prepare('PRAGMA table_info(player_settings)').all() as Array<{ name: string }>;
+  for (const name of [
+    'notification_enabled', 'notification_auctions', 'notification_feeding',
+    'notification_events', 'notification_tasks',
+  ]) assert.ok(settingsColumns.some((column) => column.name === name), `missing player_settings column ${name}`);
+  db.close();
+});
+
+test('notification migration preserves existing settings and applies safe defaults', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec(legacyMigration);
+  db.exec(seed);
+  db.prepare(
+    'INSERT INTO player_settings (player_id, muted, haptics_enabled, dragon_motion_enabled) VALUES (?, ?, ?, ?)',
+  ).run('seed-player-001', 1, 0, 1);
+  db.exec(notificationMigration);
+
+  const settings = db.prepare(
+    'SELECT muted, haptics_enabled, dragon_motion_enabled, notification_enabled, notification_auctions, notification_feeding, notification_events, notification_tasks FROM player_settings WHERE player_id = ? LIMIT 1',
+  ).get('seed-player-001') as Record<string, number>;
+  assert.deepEqual({ ...settings }, {
+    muted: 1, haptics_enabled: 0, dragon_motion_enabled: 1,
+    notification_enabled: 1, notification_auctions: 1, notification_feeding: 1,
+    notification_events: 1, notification_tasks: 1,
+  });
   db.close();
 });
 

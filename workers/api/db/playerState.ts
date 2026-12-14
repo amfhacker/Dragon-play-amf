@@ -4,6 +4,22 @@ export interface PlayerPreferences {
   muted: boolean;
   hapticsEnabled: boolean;
   dragonMotionEnabled: boolean;
+  notificationPrefs: PlayerNotificationPreferences;
+}
+
+export interface PlayerNotificationPreferences {
+  enabled: boolean;
+  auctions: boolean;
+  feeding: boolean;
+  events: boolean;
+  tasks: boolean;
+}
+
+export type PlayerPreferencesPatch = {
+  muted?: boolean;
+  hapticsEnabled?: boolean;
+  dragonMotionEnabled?: boolean;
+  notificationPrefs?: Partial<PlayerNotificationPreferences>;
 }
 
 export interface PlayerStateSnapshot {
@@ -22,6 +38,11 @@ interface PlayerStateRow {
   muted: number;
   haptics_enabled: number;
   dragon_motion_enabled: number;
+  notification_enabled: number;
+  notification_auctions: number;
+  notification_feeding: number;
+  notification_events: number;
+  notification_tasks: number;
 }
 
 interface ReceiptRow {
@@ -40,7 +61,22 @@ const DEFAULT_SETTINGS: PlayerPreferences = {
   muted: false,
   hapticsEnabled: true,
   dragonMotionEnabled: false,
+  notificationPrefs: { enabled: true, auctions: true, feeding: true, events: true, tasks: true },
 };
+
+export function isNotificationPreferencesPatch(value: unknown): value is Partial<PlayerNotificationPreferences> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const preferences = value as Record<string, unknown>;
+  const allowedKeys = new Set(['enabled', 'auctions', 'feeding', 'events', 'tasks']);
+  const entries = Object.entries(preferences);
+  return entries.length > 0 && entries.every(([key, preference]) =>
+    allowedKeys.has(key) && typeof preference === 'boolean');
+}
+
+function isNotificationPreferences(value: unknown): value is PlayerNotificationPreferences {
+  return isNotificationPreferencesPatch(value) &&
+    ['enabled', 'auctions', 'feeding', 'events', 'tasks'].every((key) => Object.hasOwn(value, key));
+}
 
 function snapshotFromRow(row: PlayerStateRow | null): PlayerStateSnapshot | null {
   if (!row) return null;
@@ -50,6 +86,13 @@ function snapshotFromRow(row: PlayerStateRow | null): PlayerStateSnapshot | null
       muted: Number(row.muted) === 1,
       hapticsEnabled: Number(row.haptics_enabled) === 1,
       dragonMotionEnabled: Number(row.dragon_motion_enabled) === 1,
+      notificationPrefs: {
+        enabled: Number(row.notification_enabled) === 1,
+        auctions: Number(row.notification_auctions) === 1,
+        feeding: Number(row.notification_feeding) === 1,
+        events: Number(row.notification_events) === 1,
+        tasks: Number(row.notification_tasks) === 1,
+      },
     },
   };
 }
@@ -59,7 +102,12 @@ export async function readPlayerState(db: D1Database, playerId: string): Promise
     `SELECT COALESCE(m.state_version, 0) AS state_version,
             COALESCE(s.muted, 0) AS muted,
             COALESCE(s.haptics_enabled, 1) AS haptics_enabled,
-            COALESCE(s.dragon_motion_enabled, 0) AS dragon_motion_enabled
+            COALESCE(s.dragon_motion_enabled, 0) AS dragon_motion_enabled,
+            COALESCE(s.notification_enabled, 1) AS notification_enabled,
+            COALESCE(s.notification_auctions, 1) AS notification_auctions,
+            COALESCE(s.notification_feeding, 1) AS notification_feeding,
+            COALESCE(s.notification_events, 1) AS notification_events,
+            COALESCE(s.notification_tasks, 1) AS notification_tasks
        FROM players AS p
        LEFT JOIN player_state_meta AS m ON m.player_id = p.id
        LEFT JOIN player_settings AS s ON s.player_id = p.id
@@ -93,9 +141,16 @@ function parseStoredReceipt(row: ReceiptRow | null): StoredReceipt | null {
       !value.settings ||
       typeof value.settings.muted !== 'boolean' ||
       typeof value.settings.hapticsEnabled !== 'boolean' ||
-      typeof value.settings.dragonMotionEnabled !== 'boolean'
+      typeof value.settings.dragonMotionEnabled !== 'boolean' ||
+      (value.settings.notificationPrefs !== undefined && !isNotificationPreferences(value.settings.notificationPrefs))
     ) return null;
-    return value as StoredReceipt;
+    return {
+      ...(value as StoredReceipt),
+      settings: {
+        ...value.settings,
+        notificationPrefs: value.settings.notificationPrefs ?? DEFAULT_SETTINGS.notificationPrefs,
+      },
+    };
   } catch {
     return null;
   }
@@ -111,10 +166,16 @@ export async function savePlayerPreferences(
     playerId: string;
     operationId: string;
     expectedStateVersion: number;
-    preferences: Partial<PlayerPreferences>;
+    preferences: PlayerPreferencesPatch;
   },
 ): Promise<SavePlayerPreferencesResult> {
-  const preferenceEntries = Object.entries(input.preferences).sort(([left], [right]) => left.localeCompare(right));
+  const normalizedPreferences: PlayerPreferencesPatch = {
+    ...input.preferences,
+    ...(input.preferences.notificationPrefs
+      ? { notificationPrefs: Object.fromEntries(Object.entries(input.preferences.notificationPrefs).sort(([left], [right]) => left.localeCompare(right))) }
+      : {}),
+  };
+  const preferenceEntries = Object.entries(normalizedPreferences).sort(([left], [right]) => left.localeCompare(right));
   const payloadHash = await hashPayload(JSON.stringify({
     expectedStateVersion: input.expectedStateVersion,
     preferences: preferenceEntries,
@@ -129,7 +190,11 @@ export async function savePlayerPreferences(
 
   const current = await readPlayerState(db, input.playerId);
   if (!current) return { kind: 'conflict', snapshot: { stateVersion: 0, settings: DEFAULT_SETTINGS } };
-  const nextSettings: PlayerPreferences = { ...current.settings, ...input.preferences };
+  const nextSettings: PlayerPreferences = {
+    ...current.settings,
+    ...normalizedPreferences,
+    notificationPrefs: { ...current.settings.notificationPrefs, ...normalizedPreferences.notificationPrefs },
+  };
   const nextVersion = input.expectedStateVersion + 1;
   const resultJson = JSON.stringify({ payloadHash, stateVersion: nextVersion, settings: nextSettings });
 
@@ -156,13 +221,21 @@ export async function savePlayerPreferences(
         WHERE player_id = ? AND state_version = ?`,
     ).bind(input.operationId, payloadHash, input.playerId, input.expectedStateVersion),
     db.prepare(
-      `INSERT INTO player_settings (player_id, muted, haptics_enabled, dragon_motion_enabled)
-       SELECT ?, ?, ?, ?
-        WHERE ${marker} AND ${noReceipt}
+      `INSERT INTO player_settings (
+         player_id, muted, haptics_enabled, dragon_motion_enabled,
+         notification_enabled, notification_auctions, notification_feeding, notification_events, notification_tasks
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE ${marker} AND ${noReceipt}
        ON CONFLICT(player_id) DO UPDATE SET
          muted = excluded.muted,
          haptics_enabled = excluded.haptics_enabled,
          dragon_motion_enabled = excluded.dragon_motion_enabled,
+         notification_enabled = excluded.notification_enabled,
+         notification_auctions = excluded.notification_auctions,
+         notification_feeding = excluded.notification_feeding,
+         notification_events = excluded.notification_events,
+         notification_tasks = excluded.notification_tasks,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE ${marker} AND ${noReceipt}`,
     ).bind(
@@ -170,6 +243,11 @@ export async function savePlayerPreferences(
       Number(nextSettings.muted),
       Number(nextSettings.hapticsEnabled),
       Number(nextSettings.dragonMotionEnabled),
+      Number(nextSettings.notificationPrefs.enabled),
+      Number(nextSettings.notificationPrefs.auctions),
+      Number(nextSettings.notificationPrefs.feeding),
+      Number(nextSettings.notificationPrefs.events),
+      Number(nextSettings.notificationPrefs.tasks),
       input.playerId,
       nextVersion,
       input.operationId,
