@@ -223,7 +223,10 @@ test('feed intent debits D1 once, advances the owned dragon, and replays an iden
   assert.equal(response.status, 200);
   const first = await response.json() as {
     ok: boolean; replayed: boolean;
-    receipt: { stateVersion: number; energyCost: number; wallet: { cornUnits: number }; dragon: { feedsProgress: number } };
+    receipt: {
+      stateVersion: number; energyCost: number; wallet: { cornUnits: number };
+      dragon: { feedsProgress: number }; progress: { totalFeeds: number; hearts: number; battlePassXp: number };
+    };
   };
   assert.equal(first.ok, true);
   assert.equal(first.replayed, false);
@@ -231,6 +234,7 @@ test('feed intent debits D1 once, advances the owned dragon, and replays an iden
   assert.equal(first.receipt.energyCost, 1);
   assert.equal(first.receipt.wallet.cornUnits, 479);
   assert.equal(first.receipt.dragon.feedsProgress, 1);
+  assert.deepEqual(first.receipt.progress, { totalFeeds: 1, hearts: 308, battlePassXp: 3 });
 
   const replayResponse = await feedRequest(env, owner.cookie, body);
   assert.equal(replayResponse.status, 200);
@@ -254,6 +258,85 @@ test('feed intent debits D1 once, advances the owned dragon, and replays an iden
   assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 479);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND operation_id = ?').get(owner.playerId, body.operationId)?.count, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, body.operationId)?.count, 1);
+  const savedStats = JSON.parse(String(db.prepare(
+    "SELECT data_json FROM player_state_sections WHERE player_id = ? AND section_key = 'stats' LIMIT 1",
+  ).get(owner.playerId)?.data_json)) as { totalFeeds: number; hearts: number };
+  const savedContent = JSON.parse(String(db.prepare(
+    "SELECT data_json FROM player_state_sections WHERE player_id = ? AND section_key = 'content' LIMIT 1",
+  ).get(owner.playerId)?.data_json)) as { battlePass: { xp: number } };
+  assert.deepEqual(savedStats, { totalFeeds: 1, hearts: 308 });
+  assert.equal(savedContent.battlePass.xp, 3);
+  const restoredResponse = await worker.fetch(new Request(`${URL}/api/player/core-state`, {
+    headers: { cookie: `${COOKIE_NAME}=${owner.cookie}` },
+  }), env);
+  assert.equal(restoredResponse.status, 200);
+  const restored = await restoredResponse.json() as {
+    coreState: {
+      stateVersion: number;
+      sections: {
+        stats: { stateVersion: number; data: { totalFeeds: number; hearts: number } };
+        content: { stateVersion: number; data: { battlePass: { xp: number } } };
+      };
+    };
+  };
+  assert.equal(restored.coreState.stateVersion, 1);
+  assert.deepEqual(restored.coreState.sections, {
+    content: { stateVersion: 1, data: { battlePass: { xp: 3 } } },
+    stats: { stateVersion: 1, data: { totalFeeds: 1, hearts: 308 } },
+  });
+  db.close();
+});
+
+test('feed intent grants the server-defined completion XP once at the level boundary', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const owner = await createPlayer(env, 918270024);
+  const dragon = db.prepare(
+    'SELECT id, payload_json FROM player_dragons WHERE player_id = ? ORDER BY slot_index LIMIT 1',
+  ).get(owner.playerId) as { id: string; payload_json: string };
+  const payload = JSON.parse(dragon.payload_json) as Record<string, unknown>;
+  payload.feedsProgress = 99;
+  db.prepare('UPDATE player_dragons SET payload_json = ? WHERE id = ?').run(JSON.stringify(payload), dragon.id);
+  db.prepare("INSERT INTO player_state_sections (player_id, section_key, state_version, data_json) VALUES (?, 'stats', 4, ?)")
+    .run(owner.playerId, JSON.stringify({ totalFeeds: 8, hearts: 91 }));
+  db.prepare("INSERT INTO player_state_sections (player_id, section_key, state_version, data_json) VALUES (?, 'content', 2, ?)")
+    .run(owner.playerId, JSON.stringify({ battlePass: { xp: 67 } }));
+
+  const response = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-level-boundary-0001', expectedStateVersion: 0, dragonId: dragon.id,
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json() as { receipt: { dragon: { feedsProgress: number; levelFeedsCompleted: boolean }; progress: { totalFeeds: number; hearts: number; battlePassXp: number } } };
+  assert.equal(result.receipt.dragon.feedsProgress, 100);
+  assert.equal(result.receipt.dragon.levelFeedsCompleted, true);
+  assert.deepEqual(result.receipt.progress, { totalFeeds: 9, hearts: 99, battlePassXp: 100 });
+  const savedContent = JSON.parse(String(db.prepare(
+    "SELECT data_json FROM player_state_sections WHERE player_id = ? AND section_key = 'content' LIMIT 1",
+  ).get(owner.playerId)?.data_json)) as { battlePass: { xp: number } };
+  assert.equal(savedContent.battlePass.xp, 100);
+  db.close();
+});
+
+test('feed intent rolls back wallet, dragon, state version, and receipt when a section write fails', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const owner = await createPlayer(env, 918270025);
+  const dragonId = String(db.prepare(
+    'SELECT id FROM player_dragons WHERE player_id = ? ORDER BY slot_index LIMIT 1',
+  ).get(owner.playerId)?.id);
+  db.exec(`CREATE TRIGGER test_fail_content_section BEFORE INSERT ON player_state_sections
+    WHEN NEW.section_key = 'content' BEGIN SELECT RAISE(ABORT, 'test forced D1 batch failure'); END`);
+
+  await assert.rejects(feedRequest(env, owner.cookie, {
+    operationId: 'feed-batch-failure-0001', expectedStateVersion: 0, dragonId,
+  }));
+  assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ? LIMIT 1').get(owner.playerId)?.corn_units, 480);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ? LIMIT 1').get(owner.playerId)?.state_version ?? 0, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND reason = \'dragon feeding\'').get(owner.playerId)?.count, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, 'feed-batch-failure-0001')?.count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM player_state_sections WHERE player_id = ? AND section_key IN ('stats', 'content')").get(owner.playerId)?.count, 0);
+  const payload = JSON.parse(String(db.prepare('SELECT payload_json FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1').get(owner.playerId, dragonId)?.payload_json)) as { feedsProgress: number };
+  assert.equal(payload.feedsProgress, 0);
   db.close();
 });
 
