@@ -1,3 +1,5 @@
+import { isCanonicalAllianceSection } from './allianceSectionSchema.ts';
+
 const EGG_ITEM_TYPES = new Set([
   'egg_1', 'egg_2', 'egg_3', 'egg_4', 'egg_5', 'egg_6', 'egg_7', 'egg_8', 'egg_9', 'egg_10',
   'egg_love', 'grapes', 'chalice', 'cornucopia', 'feast', 'chest',
@@ -265,12 +267,13 @@ export function isCanonicalStatsSection(value: unknown): value is Record<string,
     value.dailyTasks.every(isDailyTask) && isGameStats(value.stats) && isActiveBuffs(value.activeBuffs);
 }
 
-/** Sections without a complete canonical schema fail closed. */
+/** All eight section contracts fail closed for unknown keys, values, or section names. */
 export function isCanonicalPlayerSection(section: string, value: unknown): boolean {
   if (section === 'profile') return isCanonicalProfileSection(value);
   if (section === 'eggs') return isCanonicalEggsSection(value);
   if (section === 'content') return isCanonicalContentSection(value);
   if (section === 'market') return isCanonicalMarketSection(value);
+  if (section === 'alliance') return isCanonicalAllianceSection(value);
   if (section === 'competition') return isCanonicalCompetitionSection(value);
   if (section === 'stats') return isCanonicalStatsSection(value);
   if (section === 'settings') return isCanonicalSettingsSection(value);

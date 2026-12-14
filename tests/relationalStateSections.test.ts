@@ -21,16 +21,19 @@ test('splits GameState into eight independently persisted sections', () => {
   assert.deepEqual((sections.alliance.pack), state.pack);
 });
 
-test('seven canonical section validators accept actual splitGameState output and reject malformed data', () => {
+test('all eight canonical section validators accept actual splitGameState output and reject malformed data', () => {
   const sections = splitGameState(createInitialGameState());
 
-  for (const section of ['profile', 'eggs', 'content', 'market', 'competition', 'stats', 'settings'] as const) {
+  for (const section of ['profile', 'eggs', 'content', 'market', 'alliance', 'competition', 'stats', 'settings'] as const) {
     assert.equal(isCanonicalPlayerSection(section, sections[section]), true, `${section} should match its canonical contract`);
   }
-  assert.equal(isCanonicalPlayerSection('alliance', sections.alliance), false);
   assert.equal(Object.hasOwn(sections.settings, 'wallet'), false);
   assert.equal(isCanonicalPlayerSection('settings', { ...sections.settings, wallet: { connected: true } }), false);
   assert.equal(isCanonicalPlayerSection('content', { ...sections.content, unexpected: true }), false);
+  assert.equal(isCanonicalPlayerSection('alliance', { ...sections.alliance, extra: true }), false);
+  assert.equal(isCanonicalPlayerSection('alliance', {
+    pack: { ...(sections.alliance.pack as Record<string, unknown>), techLevels: { tech_rally_capacity: 'invalid' } },
+  }), false);
   assert.equal(isCanonicalPlayerSection('stats', {
     ...sections.stats,
     dailyTasks: [{ id: 'bad', progress: 'not-a-number' }],

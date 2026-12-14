@@ -15,7 +15,7 @@ export const CORE_STATE_SUPPORTED_DOMAINS = [
 ] as const;
 
 export const GAME_STATE_RESTORE_GAPS = [
-  'canonical-section-schemas-and-validation',
+  'section-schema-versioning-and-read-path-validation',
   'complete-egg-board-and-breeding-storage',
   'dragon-customization-vault-storage',
   'server-authoritative-claims-and-progression',

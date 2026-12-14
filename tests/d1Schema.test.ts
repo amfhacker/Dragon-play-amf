@@ -337,12 +337,12 @@ test('section repository persists only canonical sections and detects stale vers
   db.close();
 });
 
-test('seven canonical GameState sections round-trip through local D1 and alliance fails closed', async () => {
+test('all eight canonical GameState sections round-trip through local D1 and malformed alliance fails closed', async () => {
   const db = createDb();
   addPlayer(db);
   const d1 = createD1Adapter(db);
   const sections = splitGameState(createInitialGameState());
-  const supported = ['profile', 'eggs', 'content', 'market', 'competition', 'stats', 'settings'] as const;
+  const supported = ['profile', 'eggs', 'content', 'market', 'alliance', 'competition', 'stats', 'settings'] as const;
 
   for (const section of supported) {
     assert.equal(isCanonicalPlayerSection(section, sections[section]), true);
@@ -354,9 +354,10 @@ test('seven canonical GameState sections round-trip through local D1 and allianc
     assert.deepEqual(JSON.parse(saved?.data_json ?? '{}'), JSON.parse(JSON.stringify(sections[section])));
   }
 
-  assert.equal(isCanonicalPlayerSection('alliance', sections.alliance), false);
+  assert.equal(isCanonicalPlayerSection('alliance', { ...sections.alliance, unexpected: true }), false);
   await assert.rejects(savePlayerSection(d1, {
-    playerId: 'player-1', section: 'alliance', expectedVersion: 0, data: sections.alliance,
+    playerId: 'player-1', section: 'alliance', expectedVersion: 0,
+    data: { ...sections.alliance, unexpected: true },
   }), /INVALID_SECTION_DATA/);
   assert.equal(count(db, 'player_state_sections'), supported.length);
   db.close();
