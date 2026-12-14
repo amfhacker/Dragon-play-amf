@@ -1,5 +1,5 @@
 import type { D1Database } from './types.ts';
-import { isCanonicalEggsSection } from './playerSectionSchemas.ts';
+import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
 
 export const PLAYER_STATE_SECTIONS = [
   'profile',
@@ -38,7 +38,7 @@ export async function savePlayerSection(
   if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 0) {
     throw new TypeError('INVALID_EXPECTED_STATE_VERSION');
   }
-  if (input.section === 'eggs' && !isCanonicalEggsSection(input.data)) {
+  if (!isCanonicalPlayerSection(input.section, input.data)) {
     throw new TypeError('INVALID_SECTION_DATA');
   }
 

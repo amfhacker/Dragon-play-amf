@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createPlayerWithWallet, findPlayerByTelegramId, findPlayerWallet, upsertVerifiedTelegramPlayer } from '../workers/api/db/players.ts';
 import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSections.ts';
-import { isCanonicalEggsSection } from '../workers/api/db/playerSectionSchemas.ts';
+import { isCanonicalEggsSection, isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -82,6 +82,16 @@ function canonicalEggsSection() {
       item: index === 18 ? 'chest' : index === 6 ? 'egg_2' : null,
     })),
     eggQueue: ['egg_1', 'grapes'],
+  };
+}
+
+function canonicalProfileSection() {
+  return {
+    username: 'Synthetic Player',
+    activeDuckIndex: 1,
+    unlockedSlots: 3,
+    weekendEventIndex: 0,
+    weekendEventEndsAt: 1700000000000,
   };
 }
 
@@ -246,24 +256,33 @@ test('receipts and ledger operation keys prevent duplicate economic operations',
   db.close();
 });
 
-test('section repository detects stale versions instead of overwriting newer state', async () => {
+test('section repository persists only canonical sections and detects stale versions', async () => {
   const db = createDb();
   addPlayer(db);
   const d1 = createD1Adapter(db);
+  const profile = canonicalProfileSection();
+  const updatedProfile = { ...profile, username: 'Updated Player' };
 
+  assert.equal(isCanonicalPlayerSection('profile', profile), true);
+  assert.equal(isCanonicalPlayerSection('profile', { ...profile, unlockedSlots: 9 }), false);
+  assert.equal(isCanonicalPlayerSection('profile', { ...profile, extra: 'not-allowed' }), false);
   assert.equal(await savePlayerSection(d1, {
-    playerId: 'player-1', section: 'profile', expectedVersion: 0, data: { tutorial: false },
+    playerId: 'player-1', section: 'profile', expectedVersion: 0, data: profile,
   }), true);
   assert.equal(await savePlayerSection(d1, {
-    playerId: 'player-1', section: 'profile', expectedVersion: 0, data: { tutorial: true },
+    playerId: 'player-1', section: 'profile', expectedVersion: 0, data: updatedProfile,
   }), false);
   assert.equal(await savePlayerSection(d1, {
-    playerId: 'player-1', section: 'profile', expectedVersion: 1, data: { tutorial: true },
+    playerId: 'player-1', section: 'profile', expectedVersion: 1, data: updatedProfile,
   }), true);
+  await assert.rejects(savePlayerSection(d1, {
+    playerId: 'player-1', section: 'stats', expectedVersion: 0, data: { hearts: 300 },
+  }), /INVALID_SECTION_DATA/);
 
   const section = await findPlayerSection(d1, 'player-1', 'profile');
   assert.equal(section?.state_version, 2);
-  assert.deepEqual(JSON.parse(section?.data_json ?? '{}'), { tutorial: true });
+  assert.deepEqual(JSON.parse(section?.data_json ?? '{}'), updatedProfile);
+  assert.equal(count(db, 'player_state_sections'), 1);
   db.close();
 });
 

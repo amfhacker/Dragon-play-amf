@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialGameState } from '../src/data/gameData.ts';
+import { isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
 import {
   mergeGameStateSections,
   splitGameState,
@@ -18,6 +19,15 @@ test('splits GameState into eight independently persisted sections', () => {
   assert.equal((sections.profile.username as string), state.username);
   assert.deepEqual(sections.eggs.grid, state.grid);
   assert.deepEqual((sections.alliance.pack), state.pack);
+});
+
+test('profile and eggs validators accept their actual splitGameState output', () => {
+  const sections = splitGameState(createInitialGameState());
+
+  assert.equal(isCanonicalPlayerSection('profile', sections.profile), true);
+  assert.equal(isCanonicalPlayerSection('eggs', sections.eggs), true);
+  assert.equal(isCanonicalPlayerSection('settings', sections.settings), false);
+  assert.equal(isCanonicalPlayerSection('stats', sections.stats), false);
 });
 
 test('merges persisted sections back into a base GameState', () => {

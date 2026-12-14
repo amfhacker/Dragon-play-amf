@@ -6,6 +6,9 @@ const EGG_ITEM_TYPES = new Set([
 const DRAGON_RARITIES = new Set(['COMMON', 'UNCOMMON', 'RARE', 'EPIC', 'LEGENDARY']);
 const EGG_GRID_SIZE = 30;
 const EGGS_SECTION_KEYS = new Set(['breedingEggs', 'luckyBreedingEggs', 'grid', 'eggQueue']);
+const PROFILE_SECTION_KEYS = new Set([
+  'username', 'activeDuckIndex', 'unlockedSlots', 'weekendEventIndex', 'weekendEventEndsAt',
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -13,6 +16,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isEggItem(value: unknown): boolean {
   return typeof value === 'string' && EGG_ITEM_TYPES.has(value);
+}
+
+/** Runtime contract for the profile section emitted by splitGameState(). */
+export function isCanonicalProfileSection(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value) || Object.keys(value).some((key) => !PROFILE_SECTION_KEYS.has(key))) return false;
+  if (
+    typeof value.username !== 'string' || value.username.length === 0 || value.username.length > 128 ||
+    !Number.isSafeInteger(value.activeDuckIndex) || Number(value.activeDuckIndex) < 0 || Number(value.activeDuckIndex) > 7 ||
+    !Number.isSafeInteger(value.unlockedSlots) || Number(value.unlockedSlots) < 3 || Number(value.unlockedSlots) > 8 ||
+    !Number.isSafeInteger(value.weekendEventIndex) || Number(value.weekendEventIndex) < 0
+  ) return false;
+  return !Object.hasOwn(value, 'weekendEventEndsAt') || value.weekendEventEndsAt === undefined ||
+    (Number.isSafeInteger(value.weekendEventEndsAt) && Number(value.weekendEventEndsAt) >= 0);
+}
+
+/** Unimplemented sections fail closed until a canonical validator is added. */
+export function isCanonicalPlayerSection(section: string, value: unknown): boolean {
+  if (section === 'profile') return isCanonicalProfileSection(value);
+  if (section === 'eggs') return isCanonicalEggsSection(value);
+  return false;
 }
 
 /** Runtime contract for the persisted eggs section emitted by splitGameState(). */
