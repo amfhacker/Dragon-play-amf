@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createPlayerWithWallet, findPlayerByTelegramId, findPlayerWallet, upsertVerifiedTelegramPlayer } from '../workers/api/db/players.ts';
 import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSections.ts';
+import { isCanonicalEggsSection } from '../workers/api/db/playerSectionSchemas.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -68,6 +69,20 @@ function addPlayer(db: DatabaseSync, id = 'player-1', telegramId = '900719925474
 function count(db: DatabaseSync, table: string): number {
   const row = db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number };
   return row.count;
+}
+
+function canonicalEggsSection() {
+  const openIndices = new Set([6, 7, 8, 11, 12, 13, 16, 17, 18]);
+  return {
+    breedingEggs: 2,
+    luckyBreedingEggs: [{ id: 'lucky-egg-1', parentRarity: 'RARE', parentName: 'Test Dragon', earnedAt: 1700000000000 }],
+    grid: Array.from({ length: 30 }, (_, index) => ({
+      index,
+      locked: !openIndices.has(index),
+      item: index === 18 ? 'chest' : index === 6 ? 'egg_2' : null,
+    })),
+    eggQueue: ['egg_1', 'grapes'],
+  };
 }
 
 test('the fresh D1 migrations apply to SQLite without PostgreSQL-only types or syntax', () => {
@@ -249,5 +264,41 @@ test('section repository detects stale versions instead of overwriting newer sta
   const section = await findPlayerSection(d1, 'player-1', 'profile');
   assert.equal(section?.state_version, 2);
   assert.deepEqual(JSON.parse(section?.data_json ?? '{}'), { tutorial: true });
+  db.close();
+});
+
+test('canonical eggs section round-trips through local D1 and rejects malformed writes', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const eggs = canonicalEggsSection();
+
+  assert.equal(isCanonicalEggsSection(eggs), true);
+  assert.equal(isCanonicalEggsSection({ ...eggs, breedingEggs: undefined }), true);
+  assert.equal(await savePlayerSection(d1, {
+    playerId: 'player-1', section: 'eggs', expectedVersion: 0, data: eggs,
+  }), true);
+  const saved = await findPlayerSection(d1, 'player-1', 'eggs');
+  assert.equal(saved?.state_version, 1);
+  assert.deepEqual(JSON.parse(saved?.data_json ?? '{}'), eggs);
+
+  const invalidSections: unknown[] = [
+    { ...eggs, extra: true },
+    { ...eggs, grid: eggs.grid.slice(0, 29) },
+    { ...eggs, grid: eggs.grid.map((cell, index) => index === 1 ? { ...cell, index: 0 } : cell) },
+    { ...eggs, grid: [...eggs.grid].reverse() },
+    { ...eggs, eggQueue: ['not-an-egg'] },
+    { ...eggs, grid: eggs.grid.map((cell) => cell.index === 0 ? { ...cell, item: 'egg_1' } : cell) },
+  ];
+
+  for (const data of invalidSections) {
+    assert.equal(isCanonicalEggsSection(data), false);
+    await assert.rejects(savePlayerSection(d1, {
+      playerId: 'player-1', section: 'eggs', expectedVersion: 1, data,
+    }), /INVALID_SECTION_DATA/);
+  }
+
+  assert.equal(count(db, 'player_state_sections'), 1);
+  assert.deepEqual(JSON.parse((await findPlayerSection(d1, 'player-1', 'eggs'))?.data_json ?? '{}'), eggs);
   db.close();
 });
