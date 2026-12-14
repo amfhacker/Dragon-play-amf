@@ -26,9 +26,9 @@ npm run cf:dry-run
 
 ## الحدود قبل اعتبار المرحلة مكتملة
 
-1. نُشر Worker `dragon-amf-dev` على `https://dragon-amf-dev.aa775891378.workers.dev` عبر Cloudflare API، وربط D1 التطويرية `597c6b72-eea6-40d9-9948-a4f7b1dc11c1` وStatic Assets و`APP_ENV=dev`. رُفعت 39 asset بإجمالي 31,573,250 بايت. أعاد `/api/health` و`/` ومسار SPA المباشر 200، وأعاد `/api/session` بلا cookie ‏401. لم يُفعّل preview URL أو أي نطاق مخصص، ولم يُمسّ Production أو DNS.
-2. لا يوجد `TELEGRAM_BOT_TOKEN` تطويري مضبوط في binding؛ bootstrap السحابي يرد `auth_not_configured` إلى أن يضيف مالك الحساب السر من لوحة Cloudflare. لا نطلبه داخل Git أو chat عادي.
-3. الواجهة لم تُنقل بعد من تكامل Supabase الحالي إلى cookie/session API. لا تفعّل bootstrap الجديد للعبة الفعلية قبل المرحلة 4 (ترحيل تحميل/حفظ الحالة إلى D1)، لتجنب تمرير معرف لاعب D1 إلى مستودعات Supabase القديمة.
+1. نُشر Worker `dragon-amf-dev` على `https://dragon-amf-dev.aa775891378.workers.dev` عبر Cloudflare API، وربط D1 التطويرية `597c6b72-eea6-40d9-9948-a4f7b1dc11c1` وStatic Assets و`APP_ENV=dev`. رُفعت 39 asset بإجمالي 31,573,250 بايت. أعادت فحوص النشر السابقة `/api/health` و`/` ومسار SPA المباشر 200، وأعاد `/api/session` بلا cookie ‏401. لم يُفعّل preview URL أو أي نطاق مخصص، ولم يُمسّ Production أو DNS.
+2. أُضيف `TELEGRAM_BOT_TOKEN` كـWorker Secret إلى `dragon-amf-dev` فقط؛ القيمة غير موجودة في Git أو الواجهة. اختبار bootstrap ببيانات غير صالحة أعاد `400 missing_user` بدل `503 auth_not_configured`، لكنه لا يثبت صحة الرمز أو توقيع Telegram الحقيقي. محاولة smoke إضافية من Sandbox حُجبت عند Cloudflare edge برمز 1010 قبل وصولها إلى Worker؛ لذلك لم تُنشأ جلسة أو لاعب تجريبي، وأظهرت القراءة اللاحقة في D1 بقاء لاعب واحد ومحفظة واحدة وصفر جلسات.
+3. الواجهة لم تُنقل بعد من تكامل Supabase الحالي إلى cookie/session API. لا تفعّل bootstrap الجديد للعبة الفعلية قبل ربط تحميل/حفظ الحالة إلى D1 والتحقق منه، لتجنب تمرير معرف لاعب D1 إلى مستودعات Supabase القديمة أو قبول snapshot اقتصادي من العميل.
 4. لا يوجد rate-limit binding بعد، ولا اختبار حقيقي على Telegram Android/iOS/Desktop أو إعدادات cookie في WebView. هذان شرطان قبل فتح البيئة لمستخدمين آخرين.
 
 إذًا هذا تنفيذ backend قابل للاختبار للهوية والجلسة، وليس إعلان اكتمال مرحلة النشر/القبول كلها. تبقى Supabase وProduction دون تغيير، ولا يُستورد أي سجل منهما.

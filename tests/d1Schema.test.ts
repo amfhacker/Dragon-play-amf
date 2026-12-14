@@ -8,7 +8,10 @@ import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSe
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 
 const root = join(import.meta.dirname, '..');
-const migration = readFileSync(join(root, 'migrations/d1/0001_core.sql'), 'utf8');
+const migration = [
+  readFileSync(join(root, 'migrations/d1/0001_core.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0002_player_state_api.sql'), 'utf8'),
+].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -67,14 +70,14 @@ function count(db: DatabaseSync, table: string): number {
   return row.count;
 }
 
-test('the fresh core migration applies to SQLite without PostgreSQL-only types or syntax', () => {
+test('the fresh D1 migrations apply to SQLite without PostgreSQL-only types or syntax', () => {
   const db = createDb();
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>;
   const names = new Set(tables.map((table) => table.name));
 
   for (const name of [
     'players', 'player_sessions', 'player_wallets', 'wallet_ledger', 'operation_receipts',
-    'player_state_sections', 'player_dragons', 'inventory', 'missions', 'player_missions',
+    'player_state_sections', 'player_state_meta', 'player_settings', 'player_dragons', 'inventory', 'missions', 'player_missions',
     'admin_roles', 'admin_audit_log',
   ]) assert.equal(names.has(name), true, `missing D1 table ${name}`);
   db.close();

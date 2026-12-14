@@ -1,5 +1,6 @@
 import { findAuthenticatedPlayer, issuePlayerSession, revokePlayerSession } from './db/sessions.ts';
 import { upsertVerifiedTelegramPlayer } from './db/players.ts';
+import { readPlayerState, savePlayerPreferences } from './db/playerState.ts';
 import type { D1Database } from './db/types.ts';
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
 
@@ -15,6 +16,7 @@ export interface Env {
 
 const SESSION_TTL_SECONDS = 24 * 60 * 60;
 const MAX_BOOTSTRAP_BODY_BYTES = 16 * 1024;
+const MAX_PLAYER_STATE_BODY_BYTES = 4 * 1024;
 const SESSION_COOKIE = '__Host-dragon_session';
 
 function json(body: unknown, status = 200, extraHeaders: HeadersInit = {}): Response {
@@ -151,6 +153,93 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
       }
       return json({ ok: false, error: 'bootstrap_failed' }, 500);
     }
+  }
+
+  if (pathname === '/api/player/state') {
+    if (request.method !== 'GET' && request.method !== 'PUT') {
+      return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET, PUT' });
+    }
+    if (request.method === 'PUT' && !hasSameOrigin(request)) {
+      return json({ ok: false, error: 'origin_rejected' }, 403);
+    }
+    if (!env.DB) return json({ ok: false, error: 'service_unavailable' }, 503);
+    const token = sessionCookieToken(request);
+    if (!token) return json({ ok: false, error: 'unauthorized' }, 401);
+    const player = await findAuthenticatedPlayer(env.DB, token);
+    if (!player) return json({ ok: false, error: 'unauthorized' }, 401);
+
+    if (request.method === 'GET') {
+      const snapshot = await readPlayerState(env.DB, player.id);
+      if (!snapshot) return json({ ok: false, error: 'unauthorized' }, 401);
+      return json({ ok: true, stateVersion: snapshot.stateVersion, settings: snapshot.settings });
+    }
+
+    const contentLength = Number(request.headers.get('content-length') ?? 0);
+    if (contentLength > MAX_PLAYER_STATE_BODY_BYTES) return json({ ok: false, error: 'request_too_large' }, 413);
+    let body: unknown;
+    try {
+      const rawBody = await readBodyWithinLimit(request, MAX_PLAYER_STATE_BODY_BYTES);
+      if (rawBody === null) return json({ ok: false, error: 'request_too_large' }, 413);
+      body = JSON.parse(rawBody) as unknown;
+    } catch {
+      return json({ ok: false, error: 'invalid_json' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+
+    const input = body as Record<string, unknown>;
+    const allowedTopLevel = new Set(['operationId', 'expectedStateVersion', 'preferences']);
+    if (Object.keys(input).some((key) => !allowedTopLevel.has(key))) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+    if (
+      typeof input.operationId !== 'string' ||
+      input.operationId.length < 16 ||
+      input.operationId.length > 128 ||
+      !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
+      !Number.isSafeInteger(input.expectedStateVersion) ||
+      Number(input.expectedStateVersion) < 0 ||
+      !input.preferences ||
+      typeof input.preferences !== 'object' ||
+      Array.isArray(input.preferences)
+    ) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+
+    const preferences = input.preferences as Record<string, unknown>;
+    const allowedPreferences = new Set(['muted', 'hapticsEnabled', 'dragonMotionEnabled']);
+    const entries = Object.entries(preferences);
+    if (
+      entries.length === 0 ||
+      entries.some(([key, value]) => !allowedPreferences.has(key) || typeof value !== 'boolean')
+    ) {
+      return json({ ok: false, error: 'invalid_preferences' }, 400);
+    }
+
+    const result = await savePlayerPreferences(env.DB, {
+      playerId: player.id,
+      operationId: input.operationId,
+      expectedStateVersion: Number(input.expectedStateVersion),
+      preferences: preferences as { muted?: boolean; hapticsEnabled?: boolean; dragonMotionEnabled?: boolean },
+    });
+    if (result.kind === 'operation_id_reused') {
+      return json({ ok: false, error: 'operation_id_reused' }, 409);
+    }
+    if (result.kind === 'conflict') {
+      return json({
+        ok: false,
+        error: 'state_conflict',
+        stateVersion: result.snapshot.stateVersion,
+        settings: result.snapshot.settings,
+      }, 409);
+    }
+    return json({
+      ok: true,
+      stateVersion: result.snapshot.stateVersion,
+      settings: result.snapshot.settings,
+      replayed: result.kind === 'replayed',
+    });
   }
 
   if (pathname === '/api/session' || pathname === '/api/session/logout' || pathname === '/api/admin/me') {

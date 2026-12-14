@@ -1,0 +1,237 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import worker, { type Env } from '../workers/api/index.ts';
+import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
+
+const root = join(import.meta.dirname, '..');
+const migration = [
+  readFileSync(join(root, 'migrations/d1/0001_core.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0002_player_state_api.sql'), 'utf8'),
+].join('\n');
+const BOT_TOKEN = 'test-bot-token-never-a-real-secret';
+const URL = 'https://example.test';
+const COOKIE_NAME = '__Host-dragon_session';
+
+async function sign(keyBytes: Uint8Array, value: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value)));
+}
+
+function toHex(value: Uint8Array): string {
+  return [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function makeInitData(id: number): Promise<string> {
+  const params = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    query_id: `state-test-${id}`,
+    user: JSON.stringify({ id, first_name: 'State Test', username: `state_${id}` }),
+  });
+  const checkString = [...params.entries()]
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([key, value]) => `${key}=${value}`)
+    .join('\n');
+  const secret = await sign(new TextEncoder().encode('WebAppData'), BOT_TOKEN);
+  params.set('hash', toHex(await sign(secret, checkString)));
+  return params.toString();
+}
+
+function makeDatabase(): DatabaseSync {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec(migration);
+  return db;
+}
+
+function makeD1(db: DatabaseSync): D1Database {
+  let batchQueue = Promise.resolve();
+  function prepare(query: string): D1PreparedStatement {
+    let values: D1Value[] = [];
+    const statement: D1PreparedStatement = {
+      bind(...bound: D1Value[]) { values = bound; return statement; },
+      async first<T>() { return (db.prepare(query).get(...values as never[]) as T | undefined) ?? null; },
+      async run<T>(): Promise<D1Result<T>> {
+        const result = db.prepare(query).run(...values as never[]);
+        return { success: true, meta: { changes: Number(result.changes) } };
+      },
+    };
+    return statement;
+  }
+  return {
+    prepare,
+    async batch<T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      const execute = async () => {
+        db.exec('BEGIN');
+        try {
+          const results: D1Result<T>[] = [];
+          for (const statement of statements) results.push(await statement.run<T>());
+          db.exec('COMMIT');
+          return results;
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      };
+      const result = batchQueue.then(execute, execute);
+      batchQueue = result.then(() => undefined, () => undefined);
+      return result;
+    },
+  };
+}
+
+function makeEnv(db: D1Database): Env {
+  return { DB: db, TELEGRAM_BOT_TOKEN: BOT_TOKEN, APP_ENV: 'test', ASSETS: { async fetch() { return new Response('asset'); } } };
+}
+
+function cookieValue(response: Response): string {
+  const match = response.headers.get('set-cookie')?.match(new RegExp(`^${COOKIE_NAME}=([a-f0-9]{64});`));
+  assert.ok(match, 'expected secure session cookie');
+  return match[1];
+}
+
+async function createPlayer(env: Env, id: number): Promise<{ playerId: string; cookie: string }> {
+  const response = await worker.fetch(new Request(`${URL}/api/telegram/bootstrap`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: URL },
+    body: JSON.stringify({ initData: await makeInitData(id) }),
+  }), env);
+  assert.equal(response.status, 200);
+  const payload = await response.json() as { player: { id: string } };
+  return { playerId: payload.player.id, cookie: cookieValue(response) };
+}
+
+function stateRequest(env: Env, cookie: string, body: Record<string, unknown>, origin = URL): Promise<Response> {
+  return worker.fetch(new Request(`${URL}/api/player/state`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', origin, cookie: `${COOKIE_NAME}=${cookie}` },
+    body: JSON.stringify(body),
+  }), env);
+}
+
+test('player state API requires a session and returns safe default preferences only', async () => {
+  const db = makeDatabase();
+  const d1 = makeD1(db);
+  const env = makeEnv(d1);
+  const unauthenticated = await worker.fetch(new Request(`${URL}/api/player/state`), env);
+  assert.equal(unauthenticated.status, 401);
+
+  const { cookie } = await createPlayer(env, 918270001);
+  const response = await worker.fetch(new Request(`${URL}/api/player/state`, {
+    headers: { cookie: `${COOKIE_NAME}=${cookie}` },
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    ok: true,
+    stateVersion: 0,
+    settings: { muted: false, hapticsEnabled: true, dragonMotionEnabled: false },
+  });
+  db.close();
+});
+
+test('preference save is versioned and idempotent and cannot write wallet state', async () => {
+  const db = makeDatabase();
+  const d1 = makeD1(db);
+  const env = makeEnv(d1);
+  const { playerId, cookie } = await createPlayer(env, 918270002);
+  const body = {
+    operationId: 'settings-operation-0001',
+    expectedStateVersion: 0,
+    preferences: { muted: true, hapticsEnabled: false },
+  };
+  const saved = await stateRequest(env, cookie, body);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), {
+    ok: true,
+    stateVersion: 1,
+    settings: { muted: true, hapticsEnabled: false, dragonMotionEnabled: false },
+    replayed: false,
+  });
+
+  const replay = await stateRequest(env, cookie, body);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await replay.json(), {
+    ok: true,
+    stateVersion: 1,
+    settings: { muted: true, hapticsEnabled: false, dragonMotionEnabled: false },
+    replayed: true,
+  });
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM operation_receipts WHERE player_id = ?').get(playerId) as { n: number }).n), 1);
+  const wallet = db.prepare('SELECT corn_units, stars_units FROM player_wallets WHERE player_id = ? LIMIT 1').get(playerId) as { corn_units: number; stars_units: number };
+  assert.deepEqual({ ...wallet }, { corn_units: 0, stars_units: 0 });
+
+  const attemptedWalletWrite = await stateRequest(env, cookie, {
+    operationId: 'settings-operation-0002',
+    expectedStateVersion: 1,
+    preferences: { wallet: { corn: 999999 } },
+  });
+  assert.equal(attemptedWalletWrite.status, 400);
+  assert.equal((await attemptedWalletWrite.json() as { error: string }).error, 'invalid_preferences');
+  db.close();
+});
+
+test('state version conflict and operation ID reuse are rejected without overwriting newer state', async () => {
+  const db = makeDatabase();
+  const d1 = makeD1(db);
+  const env = makeEnv(d1);
+  const { cookie } = await createPlayer(env, 918270003);
+  const first = await stateRequest(env, cookie, {
+    operationId: 'settings-operation-0003',
+    expectedStateVersion: 0,
+    preferences: { muted: true },
+  });
+  assert.equal(first.status, 200);
+
+  const reused = await stateRequest(env, cookie, {
+    operationId: 'settings-operation-0003',
+    expectedStateVersion: 0,
+    preferences: { muted: false },
+  });
+  assert.equal(reused.status, 409);
+  assert.equal((await reused.json() as { error: string }).error, 'operation_id_reused');
+
+  const conflict = await stateRequest(env, cookie, {
+    operationId: 'settings-operation-0004',
+    expectedStateVersion: 0,
+    preferences: { hapticsEnabled: false },
+  });
+  assert.equal(conflict.status, 409);
+  assert.deepEqual(await conflict.json(), {
+    ok: false,
+    error: 'state_conflict',
+    stateVersion: 1,
+    settings: { muted: true, hapticsEnabled: true, dragonMotionEnabled: false },
+  });
+  db.close();
+});
+
+test('same-version concurrent updates allow exactly one writer and reject cross-origin writes', async () => {
+  const db = makeDatabase();
+  const d1 = makeD1(db);
+  const env = makeEnv(d1);
+  const { playerId, cookie } = await createPlayer(env, 918270004);
+  const [left, right] = await Promise.all([
+    stateRequest(env, cookie, {
+      operationId: 'settings-concurrent-left',
+      expectedStateVersion: 0,
+      preferences: { muted: true },
+    }),
+    stateRequest(env, cookie, {
+      operationId: 'settings-concurrent-right',
+      expectedStateVersion: 0,
+      preferences: { dragonMotionEnabled: true },
+    }),
+  ]);
+  assert.deepEqual([left.status, right.status].sort(), [200, 409]);
+  assert.equal(Number((db.prepare('SELECT COUNT(*) AS n FROM operation_receipts WHERE player_id = ?').get(playerId) as { n: number }).n), 1);
+
+  const crossOrigin = await stateRequest(env, cookie, {
+    operationId: 'settings-cross-origin-0001',
+    expectedStateVersion: 1,
+    preferences: { muted: false },
+  }, 'https://evil.example');
+  assert.equal(crossOrigin.status, 403);
+  db.close();
+});
