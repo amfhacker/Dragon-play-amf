@@ -74,6 +74,11 @@ import {
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
 import { readReadyPlayerCoreState } from '../services/workerPlayerCoreState';
+import {
+  readWorkerPlayerPreferences,
+  saveWorkerPlayerPreferences,
+  type WorkerPlayerPreferencesPatch,
+} from '../services/workerPlayerPreferences';
 import type { SocialSnapshot } from '../services/socialPersistenceService';
 import {
   type RelationalStateLoadResult,
@@ -344,6 +349,11 @@ export function useGameController() {
   const cloudPlayerIdRef = useRef<string | null>(null);
   const cloudStateVersionRef = useRef<number | null>(null);
   const cloudSaveReadyRef = useRef(false);
+  const workerPreferencesReadyRef = useRef(false);
+  const workerPreferencesVersionRef = useRef<number | null>(null);
+  const pendingWorkerPreferencesRef = useRef<WorkerPlayerPreferencesPatch[]>([]);
+  const workerPreferencesQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const workerPreferenceOperationSequenceRef = useRef(0);
   const allianceDirectoryRef = useRef<RealAllianceDirectoryItem[]>(allianceDirectory);
   allianceDirectoryRef.current = allianceDirectory;
   const persistSocialSnapshot = useCallback((patch: Partial<SocialSnapshot>) => {
@@ -468,6 +478,32 @@ export function useGameController() {
     },
     [commitState, showToast]
   );
+
+  const persistWorkerPreferences = useCallback((preferences: WorkerPlayerPreferencesPatch) => {
+    if (!workerPreferencesReadyRef.current) {
+      pendingWorkerPreferencesRef.current.push(preferences);
+      return;
+    }
+
+    workerPreferencesQueueRef.current = workerPreferencesQueueRef.current
+      .then(async () => {
+        const expectedStateVersion = workerPreferencesVersionRef.current;
+        if (expectedStateVersion === null || !workerPreferencesReadyRef.current) return;
+        workerPreferenceOperationSequenceRef.current += 1;
+        const nonce = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${workerPreferenceOperationSequenceRef.current}`;
+        const result = await saveWorkerPlayerPreferences({
+          operationId: `settings:${nonce}`,
+          expectedStateVersion,
+          preferences,
+        });
+        if (result.kind === 'saved' || result.kind === 'conflict') {
+          workerPreferencesVersionRef.current = result.snapshot.stateVersion;
+        }
+      })
+      .catch(() => {
+        // Keep the preference in local state; a later user change can retry.
+      });
+  }, []);
 
   const handleNotificationNavigate = useCallback(
     (targetTab: NotificationTargetTab) => {
@@ -834,6 +870,18 @@ export function useGameController() {
       if (!session) {
         setCloudStateReadiness('unauthenticated');
         return;
+      }
+      const preferenceResult = await readWorkerPlayerPreferences();
+      if (cancelled) return;
+      if (preferenceResult.kind === 'loaded') {
+        workerPreferencesVersionRef.current = preferenceResult.snapshot.stateVersion;
+        workerPreferencesReadyRef.current = true;
+        const pendingPreferences = pendingWorkerPreferencesRef.current.splice(0);
+        if (pendingPreferences.length > 0) {
+          pendingPreferences.forEach((preferences) => persistWorkerPreferences(preferences));
+        } else {
+          commitState({ ...latestStateRef.current, ...preferenceResult.snapshot.settings });
+        }
       }
       setCloudStateReadiness('checking-d1');
       const result = await readReadyPlayerCoreState();
@@ -2372,6 +2420,7 @@ export function useGameController() {
     setLocalNotifPermission(nextPerm);
     if (nextPerm === 'granted') {
       runCentralAction({ type: 'UPDATE_NOTIFICATION_PREFS', prefs: { enabled: true } }, { silentToast: true });
+      persistWorkerPreferences({ notificationPrefs: { enabled: true } });
       showToast('تم تفعيل الإشعارات المحلية وتنبيهات تيليجرام بنجاح 🔔');
       await sendLocalNotification(
         {
@@ -2389,16 +2438,18 @@ export function useGameController() {
       showToast('تم رفض إذن إشعارات المتصفح — ستعمل تنبيهات تيليجرام التلقائية عند الخروج.');
     } else {
       runCentralAction({ type: 'UPDATE_NOTIFICATION_PREFS', prefs: { enabled: true } }, { silentToast: true });
+      persistWorkerPreferences({ notificationPrefs: { enabled: true } });
       showToast('تم تفعيل التنبيهات الذكية داخل تيليجرام 🔔');
     }
     return nextPerm;
-  }, [handleNotificationNavigate, runCentralAction, showToast]);
+  }, [handleNotificationNavigate, persistWorkerPreferences, runCentralAction, showToast]);
 
   const handleUpdateNotificationPrefs = useCallback(
     (patch: Partial<LocalNotificationPrefs>) => {
       runCentralAction({ type: 'UPDATE_NOTIFICATION_PREFS', prefs: patch }, { silentToast: true });
+      persistWorkerPreferences({ notificationPrefs: patch });
     },
-    [runCentralAction]
+    [persistWorkerPreferences, runCentralAction]
   );
 
   const handleToggleFollowAuction = useCallback(
@@ -2778,9 +2829,23 @@ export function useGameController() {
     handleRedeemPromo,
     handleToggleWalletConnect: () =>
       runCentralAction({ type: 'TOGGLE_WALLET_CONNECT' }, { silentToast: true }),
-    handleToggleMute: () => runCentralAction({ type: 'TOGGLE_MUTE' }, { silentToast: true }),
-    handleToggleHaptics: () => runCentralAction({ type: 'TOGGLE_HAPTICS' }, { silentToast: true }),
-    handleToggleDragonMotion: () =>
-      runCentralAction({ type: 'TOGGLE_DRAGON_MOTION' }, { silentToast: true }),
+    handleToggleMute: () => {
+      const muted = !latestStateRef.current.muted;
+      const receipt = runCentralAction({ type: 'TOGGLE_MUTE' }, { silentToast: true });
+      if (receipt.stateChanged) persistWorkerPreferences({ muted });
+      return receipt;
+    },
+    handleToggleHaptics: () => {
+      const hapticsEnabled = !(latestStateRef.current.hapticsEnabled ?? true);
+      const receipt = runCentralAction({ type: 'TOGGLE_HAPTICS' }, { silentToast: true });
+      if (receipt.stateChanged) persistWorkerPreferences({ hapticsEnabled });
+      return receipt;
+    },
+    handleToggleDragonMotion: () => {
+      const dragonMotionEnabled = !(latestStateRef.current.dragonMotionEnabled ?? true);
+      const receipt = runCentralAction({ type: 'TOGGLE_DRAGON_MOTION' }, { silentToast: true });
+      if (receipt.stateChanged) persistWorkerPreferences({ dragonMotionEnabled });
+      return receipt;
+    },
   };
 }
