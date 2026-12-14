@@ -1,6 +1,7 @@
 import { findAuthenticatedPlayer, issuePlayerSession, revokePlayerSession } from './db/sessions.ts';
 import { upsertVerifiedTelegramPlayer } from './db/players.ts';
 import { readPlayerCoreState } from './db/playerCoreState.ts';
+import { feedDragon } from './db/feedDragon.ts';
 import { readPlayerState, savePlayerPreferences } from './db/playerState.ts';
 import type { D1Database } from './db/types.ts';
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
@@ -166,6 +167,57 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const coreState = await readPlayerCoreState(env.DB, player.id);
     if (!coreState) return json({ ok: false, error: 'state_unavailable' }, 409);
     return json({ ok: true, coreState });
+  }
+
+  if (pathname === '/api/player/intents/feed-dragon') {
+    if (request.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'POST' });
+    if (!hasSameOrigin(request)) return json({ ok: false, error: 'origin_rejected' }, 403);
+    if (!env.DB) return json({ ok: false, error: 'service_unavailable' }, 503);
+    const token = sessionCookieToken(request);
+    if (!token) return json({ ok: false, error: 'unauthorized' }, 401);
+    const player = await findAuthenticatedPlayer(env.DB, token);
+    if (!player) return json({ ok: false, error: 'unauthorized' }, 401);
+
+    const contentLength = Number(request.headers.get('content-length') ?? 0);
+    if (contentLength > 2048) return json({ ok: false, error: 'request_too_large' }, 413);
+    let body: unknown;
+    try {
+      const rawBody = await readBodyWithinLimit(request, 2048);
+      if (rawBody === null) return json({ ok: false, error: 'request_too_large' }, 413);
+      body = JSON.parse(rawBody) as unknown;
+    } catch {
+      return json({ ok: false, error: 'invalid_json' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+    const input = body as Record<string, unknown>;
+    const allowedKeys = new Set(['operationId', 'expectedStateVersion', 'dragonId']);
+    if (
+      Object.keys(input).some((key) => !allowedKeys.has(key)) ||
+      typeof input.operationId !== 'string' || input.operationId.length < 16 ||
+      input.operationId.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
+      !Number.isSafeInteger(input.expectedStateVersion) || Number(input.expectedStateVersion) < 0 ||
+      typeof input.dragonId !== 'string' || input.dragonId.length < 1 || input.dragonId.length > 100
+    ) return json({ ok: false, error: 'invalid_request' }, 400);
+
+    const result = await feedDragon(env.DB, {
+      playerId: player.id,
+      operationId: input.operationId,
+      expectedStateVersion: Number(input.expectedStateVersion),
+      dragonId: input.dragonId,
+    });
+    if (result.kind === 'conflict') {
+      return json({ ok: false, error: 'state_conflict', stateVersion: result.stateVersion }, 409);
+    }
+    if (result.kind === 'operation_id_reused') return json({ ok: false, error: 'operation_id_reused' }, 409);
+    if (result.kind === 'not_found') return json({ ok: false, error: 'dragon_not_found' }, 404);
+    if (result.kind === 'invalid_dragon_state') return json({ ok: false, error: 'invalid_dragon_state' }, 409);
+    if (result.kind === 'ineligible') return json({ ok: false, error: result.reason }, 409);
+    if (result.kind === 'insufficient_energy') {
+      return json({ ok: false, error: 'insufficient_energy', requiredEnergy: result.requiredEnergy }, 422);
+    }
+    return json({ ok: true, replayed: result.kind === 'replayed', receipt: result.receipt });
   }
 
   if (pathname === '/api/player/state') {

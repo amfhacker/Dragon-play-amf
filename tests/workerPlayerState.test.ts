@@ -111,6 +111,14 @@ function stateRequest(env: Env, cookie: string, body: Record<string, unknown>, o
   }), env);
 }
 
+function feedRequest(env: Env, cookie: string, body: Record<string, unknown>, origin = URL): Promise<Response> {
+  return worker.fetch(new Request(`${URL}/api/player/intents/feed-dragon`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin, cookie: `${COOKIE_NAME}=${cookie}` },
+    body: JSON.stringify(body),
+  }), env);
+}
+
 test('core state reads wallet, dragons, inventory, and preferences from the authenticated D1 player only', async () => {
   const db = makeDatabase();
   const d1 = makeD1(db);
@@ -171,6 +179,113 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
     hapticsEnabled: true,
     dragonMotionEnabled: false,
   });
+  db.close();
+});
+
+test('feed intent debits D1 once, advances the owned dragon, and replays an identical operation', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const owner = await createPlayer(env, 918270020);
+  const other = await createPlayer(env, 918270021);
+  const dragonId = String(db.prepare(
+    'SELECT id FROM player_dragons WHERE player_id = ? ORDER BY slot_index LIMIT 1',
+  ).get(owner.playerId)?.id);
+  const otherDragonId = String(db.prepare(
+    'SELECT id FROM player_dragons WHERE player_id = ? ORDER BY slot_index LIMIT 1',
+  ).get(other.playerId)?.id);
+  const unauthenticated = await feedRequest(env, '', {
+    operationId: 'feed-unauthenticated-001', expectedStateVersion: 0, dragonId,
+  });
+  assert.equal(unauthenticated.status, 401);
+
+  const body = { operationId: 'feed-operation-owner-001', expectedStateVersion: 0, dragonId };
+  const response = await feedRequest(env, owner.cookie, body);
+  assert.equal(response.status, 200);
+  const first = await response.json() as {
+    ok: boolean; replayed: boolean;
+    receipt: { stateVersion: number; energyCost: number; wallet: { cornUnits: number }; dragon: { feedsProgress: number } };
+  };
+  assert.equal(first.ok, true);
+  assert.equal(first.replayed, false);
+  assert.equal(first.receipt.stateVersion, 1);
+  assert.equal(first.receipt.energyCost, 1);
+  assert.equal(first.receipt.wallet.cornUnits, 479);
+  assert.equal(first.receipt.dragon.feedsProgress, 1);
+
+  const replayResponse = await feedRequest(env, owner.cookie, body);
+  assert.equal(replayResponse.status, 200);
+  const replay = await replayResponse.json() as typeof first;
+  assert.equal(replay.replayed, true);
+  assert.deepEqual(replay.receipt, first.receipt);
+
+  const reused = await feedRequest(env, owner.cookie, { ...body, dragonId: otherDragonId });
+  assert.equal(reused.status, 409);
+  assert.equal((await reused.json() as { error: string }).error, 'operation_id_reused');
+  const conflict = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-operation-owner-002', expectedStateVersion: 0, dragonId,
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json() as { stateVersion: number }).stateVersion, 1);
+  const foreign = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-operation-owner-003', expectedStateVersion: 1, dragonId: otherDragonId,
+  });
+  assert.equal(foreign.status, 404);
+
+  assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 479);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND operation_id = ?').get(owner.playerId, body.operationId)?.count, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, body.operationId)?.count, 1);
+  db.close();
+});
+
+test('feed intent rejects a dragon in a slot beyond the three D1-supported open slots', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const owner = await createPlayer(env, 918270023);
+  const dragonId = String(db.prepare(
+    'SELECT id FROM player_dragons WHERE player_id = ? AND slot_index = 0 LIMIT 1',
+  ).get(owner.playerId)?.id);
+  db.prepare('UPDATE player_dragons SET slot_index = 3 WHERE player_id = ? AND id = ?').run(owner.playerId, dragonId);
+
+  const response = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-locked-slot-0001', expectedStateVersion: 0, dragonId,
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { error: string }).error, 'locked_slot');
+  assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ? LIMIT 1').get(owner.playerId)?.corn_units, 480);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND reason = 'dragon feeding'").get(owner.playerId)?.count, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, 'feed-locked-slot-0001')?.count, 0);
+  db.close();
+});
+
+test('feed intent rejects client reward claims, insufficient energy, and concurrent stale versions', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const owner = await createPlayer(env, 918270022);
+  const dragonId = String(db.prepare(
+    'SELECT id FROM player_dragons WHERE player_id = ? ORDER BY slot_index LIMIT 1',
+  ).get(owner.playerId)?.id);
+  const forged = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-forged-claim-0001', expectedStateVersion: 0, dragonId, isCrit: true,
+  });
+  assert.equal(forged.status, 400);
+
+  db.prepare('UPDATE player_wallets SET corn_units = 0 WHERE player_id = ?').run(owner.playerId);
+  const poor = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-no-energy-000001', expectedStateVersion: 0, dragonId,
+  });
+  assert.equal(poor.status, 422);
+  assert.equal((await poor.json() as { error: string }).error, 'insufficient_energy');
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND currency_code = \'CORN\'').get(owner.playerId)?.count, 1);
+
+  db.prepare('UPDATE player_wallets SET corn_units = 10 WHERE player_id = ?').run(owner.playerId);
+  const attempts = await Promise.all([
+    feedRequest(env, owner.cookie, { operationId: 'feed-race-operation-0001', expectedStateVersion: 0, dragonId }),
+    feedRequest(env, owner.cookie, { operationId: 'feed-race-operation-0002', expectedStateVersion: 0, dragonId }),
+  ]);
+  assert.deepEqual(attempts.map((result) => result.status).sort(), [200, 409]);
+  assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 9);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get(owner.playerId)?.state_version, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND currency_code = \'CORN\'').get(owner.playerId)?.count, 2);
   db.close();
 });
 

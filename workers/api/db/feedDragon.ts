@@ -1,0 +1,285 @@
+import type { D1Database } from './types.ts';
+
+const OPERATION_TYPE = 'dragon.feed.v1';
+const FEED_RESET_MS = 8 * 60 * 60 * 1000;
+const LEVELS: Record<number, { start: number; block: number; stages: [number, number, number]; increment: number; required: number }> = {
+  1: { start: 1, block: 15, stages: [1, 2, 3], increment: 3, required: 100 },
+  2: { start: 2, block: 20, stages: [2, 4, 8], increment: 2, required: 200 },
+  3: { start: 3, block: 30, stages: [3, 6, 12], increment: 3, required: 300 },
+  4: { start: 4, block: 40, stages: [4, 8, 16], increment: 4, required: 400 },
+  5: { start: 5, block: 50, stages: [5, 10, 20], increment: 5, required: 500 },
+};
+const RARITY_MULTIPLIER: Record<string, number> = {
+  COMMON: 1,
+  UNCOMMON: 1.35,
+  RARE: 1.75,
+  EPIC: 2.25,
+  LEGENDARY: 3,
+};
+
+interface FeedRow {
+  state_version: number;
+  corn_units: number;
+  dragon_id: string;
+  name: string;
+  skin: string;
+  rarity: string;
+  level: number;
+  size_tier: string;
+  slot_index: number | null;
+  payload_json: string;
+}
+
+interface ReceiptRow {
+  operation_type: string;
+  result_json: string;
+}
+
+interface FeedReceipt {
+  payloadHash: string;
+  stateVersion: number;
+  energyCost: number;
+  tapSteps: 1;
+  leveledUp: boolean;
+  wallet: { cornUnits: number };
+  dragon: {
+    id: string;
+    feedsProgress: number;
+    feedsRequired: number;
+    feedClicksSinceReset: number;
+    costResetEndsAt: number;
+    feedCost: number;
+    levelFeedsCompleted: boolean;
+  };
+}
+
+export type FeedDragonResult =
+  | { kind: 'committed' | 'replayed'; receipt: FeedReceipt }
+  | { kind: 'conflict'; stateVersion: number }
+  | { kind: 'operation_id_reused' }
+  | { kind: 'not_found' }
+  | { kind: 'ineligible'; reason: 'breeding' | 'level_complete' | 'locked_slot' }
+  | { kind: 'invalid_dragon_state' }
+  | { kind: 'insufficient_energy'; requiredEnergy: number };
+
+function integer(value: unknown, fallback: number): number | null {
+  if (value === undefined || value === null) return fallback;
+  return Number.isSafeInteger(value) ? Number(value) : null;
+}
+
+function parsePayload(json: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(json);
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function getFeedCost(level: number, rarity: string, size: string, clicks: number): number | null {
+  const rule = LEVELS[level];
+  const rarityMult = RARITY_MULTIPLIER[rarity];
+  const sizeMult = size === 'XXL' ? 2.2 : size === 'XL' ? 1.5 : size === 'NORMAL' ? 1 : null;
+  if (!rule || rarityMult === undefined || sizeMult === null) return null;
+  const base = clicks < rule.block
+    ? rule.stages[0]
+    : clicks < rule.block * 2
+      ? rule.stages[1]
+      : clicks < rule.block * 3
+        ? rule.stages[2]
+        : rule.stages[2] + (clicks - rule.block * 3 + 1) * rule.increment;
+  return Math.max(1, Math.round(base * rarityMult * sizeMult));
+}
+
+async function hashPayload(payload: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function findReceipt(db: D1Database, playerId: string, operationId: string): Promise<ReceiptRow | null> {
+  return db.prepare(
+    `SELECT operation_type, result_json FROM operation_receipts
+      WHERE player_id = ? AND operation_id = ? LIMIT 1`,
+  ).bind(playerId, operationId).first<ReceiptRow>();
+}
+
+function replayReceipt(row: ReceiptRow, payloadHash: string): FeedReceipt | null {
+  if (row.operation_type !== OPERATION_TYPE) return null;
+  try {
+    const receipt = JSON.parse(row.result_json) as Partial<FeedReceipt>;
+    if (
+      receipt.payloadHash !== payloadHash ||
+      !Number.isSafeInteger(receipt.stateVersion) ||
+      !Number.isSafeInteger(receipt.energyCost) ||
+      !receipt.wallet || !Number.isSafeInteger(receipt.wallet.cornUnits) ||
+      !receipt.dragon || typeof receipt.dragon.id !== 'string'
+    ) return null;
+    return receipt as FeedReceipt;
+  } catch {
+    return null;
+  }
+}
+
+export async function feedDragon(
+  db: D1Database,
+  input: { playerId: string; operationId: string; expectedStateVersion: number; dragonId: string },
+  now = Date.now(),
+): Promise<FeedDragonResult> {
+  const payloadHash = await hashPayload(JSON.stringify({
+    operationType: OPERATION_TYPE,
+    expectedStateVersion: input.expectedStateVersion,
+    dragonId: input.dragonId,
+  }));
+  const prior = await findReceipt(db, input.playerId, input.operationId);
+  if (prior) {
+    const receipt = replayReceipt(prior, payloadHash);
+    return receipt ? { kind: 'replayed', receipt } : { kind: 'operation_id_reused' };
+  }
+
+  const row = await db.prepare(
+    `SELECT COALESCE(m.state_version, 0) AS state_version, w.corn_units,
+            d.id AS dragon_id, d.name, d.skin, d.rarity, d.level, d.size_tier,
+            d.slot_index, d.payload_json
+       FROM players p
+       JOIN player_wallets w ON w.player_id = p.id
+       JOIN player_dragons d ON d.player_id = p.id
+       LEFT JOIN player_state_meta m ON m.player_id = p.id
+      WHERE p.id = ? AND p.status = 'ACTIVE' AND d.id = ?
+      LIMIT 1`,
+  ).bind(input.playerId, input.dragonId).first<FeedRow>();
+  if (!row) return { kind: 'not_found' };
+  if (Number(row.state_version) !== input.expectedStateVersion) {
+    return { kind: 'conflict', stateVersion: Number(row.state_version) };
+  }
+  // D1 does not yet persist purchased slot unlocks; only the three default slots are eligible.
+  if (!Number.isSafeInteger(row.slot_index) || Number(row.slot_index) < 0 || Number(row.slot_index) >= 3) {
+    return { kind: 'ineligible', reason: 'locked_slot' };
+  }
+
+  const payload = parsePayload(row.payload_json);
+  if (!payload) return { kind: 'invalid_dragon_state' };
+  const level = Number(row.level);
+  const rule = LEVELS[level];
+  const feedsProgress = integer(payload.feedsProgress, 0);
+  const feedsRequired = integer(payload.feedsRequired, rule?.required ?? 0);
+  const rawClicks = integer(payload.feedClicksSinceReset, 0);
+  const rawResetAt = integer(payload.costResetEndsAt, 0);
+  const breedingEndsAt = integer(payload.breedingEndsAt, 0);
+  if (
+    !rule || feedsProgress === null || feedsRequired !== rule.required ||
+    rawClicks === null || rawResetAt === null || breedingEndsAt === null ||
+    feedsProgress < 0 || feedsProgress > feedsRequired || rawClicks < 0
+  ) return { kind: 'invalid_dragon_state' };
+  if (breedingEndsAt > now) return { kind: 'ineligible', reason: 'breeding' };
+  if (feedsProgress >= feedsRequired) return { kind: 'ineligible', reason: 'level_complete' };
+
+  const clicks = rawResetAt > now ? rawClicks : 0;
+  const energyCost = getFeedCost(level, row.rarity, row.size_tier, clicks);
+  if (energyCost === null) return { kind: 'invalid_dragon_state' };
+  const currentCorn = Number(row.corn_units);
+  if (!Number.isSafeInteger(currentCorn) || currentCorn < energyCost) {
+    return { kind: 'insufficient_energy', requiredEnergy: energyCost };
+  }
+
+  // V1 deliberately has one server-defined tap: client combo/critical claims are not accepted.
+  // Harvest-card discounts remain disabled until card ownership is modeled in D1.
+  const nextProgress = Math.min(feedsRequired, feedsProgress + 1);
+  const nextClicks = clicks + 1;
+  const resetAt = rawResetAt > now ? rawResetAt : now + FEED_RESET_MS;
+  const nextCost = getFeedCost(level, row.rarity, row.size_tier, nextClicks);
+  if (nextCost === null) return { kind: 'invalid_dragon_state' };
+  const stateVersion = input.expectedStateVersion + 1;
+  const nextPayload = {
+    ...payload,
+    feedsProgress: nextProgress,
+    feedsRequired,
+    feedClicksSinceReset: nextClicks,
+    costResetEndsAt: resetAt,
+    feedCost: nextCost,
+    levelFeedsCompleted: nextProgress >= feedsRequired,
+  };
+  const receipt: FeedReceipt = {
+    payloadHash,
+    stateVersion,
+    energyCost,
+    tapSteps: 1,
+    leveledUp: nextProgress >= feedsRequired,
+    wallet: { cornUnits: currentCorn - energyCost },
+    dragon: {
+      id: row.dragon_id,
+      feedsProgress: nextProgress,
+      feedsRequired,
+      feedClicksSinceReset: nextClicks,
+      costResetEndsAt: resetAt,
+      feedCost: nextCost,
+      levelFeedsCompleted: nextProgress >= feedsRequired,
+    },
+  };
+  const resultJson = JSON.stringify(receipt);
+  const marker = `EXISTS (
+    SELECT 1 FROM player_state_meta
+     WHERE player_id = ? AND state_version = ? AND last_operation_id = ? AND last_payload_hash = ?
+  )`;
+  const noReceipt = `NOT EXISTS (
+    SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?
+  )`;
+  const markerBinds = [input.playerId, stateVersion, input.operationId, payloadHash] as const;
+  const noReceiptBinds = [input.playerId, input.operationId] as const;
+
+  const results = await db.batch([
+    db.prepare(
+      `INSERT INTO player_state_meta (player_id, state_version)
+       VALUES (?, 0) ON CONFLICT(player_id) DO NOTHING`,
+    ).bind(input.playerId),
+    db.prepare(
+      `UPDATE player_state_meta
+          SET state_version = state_version + 1, last_operation_id = ?, last_payload_hash = ?,
+              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE player_id = ? AND state_version = ?`,
+    ).bind(input.operationId, payloadHash, input.playerId, input.expectedStateVersion),
+    db.prepare(
+      `UPDATE player_wallets SET corn_units = corn_units - ?,
+              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE player_id = ? AND corn_units >= ? AND ${marker} AND ${noReceipt}`,
+    ).bind(energyCost, input.playerId, energyCost, ...markerBinds, ...noReceiptBinds),
+    db.prepare(
+      `UPDATE player_dragons SET payload_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE id = ? AND player_id = ? AND ${marker} AND ${noReceipt}`,
+    ).bind(JSON.stringify(nextPayload), input.dragonId, input.playerId, ...markerBinds, ...noReceiptBinds),
+    db.prepare(
+      `INSERT INTO wallet_ledger
+         (player_id, currency_code, amount_units, balance_after_units, operation_id, reason, reference_type, reference_id)
+       SELECT ?, 'CORN', ?, ?, ?, 'dragon feeding', 'dragon', ?
+        WHERE ${marker} AND ${noReceipt}
+          AND EXISTS (SELECT 1 FROM player_wallets WHERE player_id = ? AND corn_units = ?)`,
+    ).bind(input.playerId, -energyCost, currentCorn - energyCost, input.operationId, input.dragonId,
+      ...markerBinds, ...noReceiptBinds, input.playerId, currentCorn - energyCost),
+    db.prepare(
+      `INSERT INTO operation_receipts (player_id, operation_id, operation_type, result_json)
+       SELECT ?, ?, ?, ? WHERE ${marker}
+         AND EXISTS (SELECT 1 FROM player_wallets WHERE player_id = ? AND corn_units = ?)
+         AND EXISTS (SELECT 1 FROM player_dragons WHERE id = ? AND player_id = ? AND payload_json = ?)`,
+    ).bind(input.playerId, input.operationId, OPERATION_TYPE, resultJson, ...markerBinds,
+      input.playerId, currentCorn - energyCost, input.dragonId, input.playerId, JSON.stringify(nextPayload)),
+  ]);
+
+  if (results[1]?.meta.changes === 1) {
+    if (results[2]?.meta.changes !== 1 || results[3]?.meta.changes !== 1 ||
+        results[4]?.meta.changes !== 1 || results[5]?.meta.changes !== 1) {
+      throw new Error('FEED_DRAGON_ATOMIC_WRITE_INVARIANT_FAILED');
+    }
+    return { kind: 'committed', receipt };
+  }
+
+  const racedReceipt = await findReceipt(db, input.playerId, input.operationId);
+  if (racedReceipt) {
+    const replayed = replayReceipt(racedReceipt, payloadHash);
+    return replayed ? { kind: 'replayed', receipt: replayed } : { kind: 'operation_id_reused' };
+  }
+  const latest = await db.prepare(
+    `SELECT state_version FROM player_state_meta WHERE player_id = ? LIMIT 1`,
+  ).bind(input.playerId).first<{ state_version: number }>();
+  return { kind: 'conflict', stateVersion: Number(latest?.state_version ?? 0) };
+}
