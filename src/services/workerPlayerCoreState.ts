@@ -26,6 +26,12 @@ export interface PlayerCoreStateSnapshot {
     stateVersion: number;
     data: Record<string, unknown>;
   }>>;
+  feedProgress?: {
+    progressVersion: number;
+    totalFeeds: number;
+    hearts: number;
+    battlePassXp: number;
+  } | null;
   restoration: {
     status: 'ready';
     supportedDomains: string[];
@@ -81,6 +87,21 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
   ].some((key) => !isSafeInteger(wallet[key]))) return null;
   if (!isObjectArray(value.dragons) || !isObjectArray(value.inventory)) return null;
   if (!isRecord(value.sections)) return null;
+  let feedProgress: PlayerCoreStateSnapshot['feedProgress'] = null;
+  if (value.feedProgress !== undefined && value.feedProgress !== null) {
+    if (!isRecord(value.feedProgress) ||
+        !isSafeInteger(value.feedProgress.progressVersion, 1) ||
+        !isSafeInteger(value.feedProgress.totalFeeds) ||
+        !isSafeInteger(value.feedProgress.hearts) ||
+        !isSafeInteger(value.feedProgress.battlePassXp) ||
+        Object.keys(value.feedProgress).length !== 4) return null;
+    feedProgress = {
+      progressVersion: value.feedProgress.progressVersion,
+      totalFeeds: value.feedProgress.totalFeeds,
+      hearts: value.feedProgress.hearts,
+      battlePassXp: value.feedProgress.battlePassXp,
+    };
+  }
 
   const sections: PlayerCoreStateSnapshot['sections'] = {};
   for (const [key, rawSection] of Object.entries(value.sections)) {
@@ -121,6 +142,7 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
     dragons: value.dragons,
     inventory: value.inventory,
     sections,
+    feedProgress,
     restoration: {
       status: 'ready',
       supportedDomains: value.restoration.supportedDomains,

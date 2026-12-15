@@ -1,10 +1,18 @@
 import type { D1Database } from './types.ts';
 import { PLAYER_STATE_SECTIONS, type PlayerStateSection } from './playerSections.ts';
 import { describeGameStateReadiness, type GameStateReadiness } from './gameStateReadiness.ts';
+import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
 
 export interface PlayerCoreStateSection {
   stateVersion: number;
   data: unknown;
+}
+
+export interface PlayerFeedProgress {
+  progressVersion: number;
+  totalFeeds: number;
+  hearts: number;
+  battlePassXp: number;
 }
 
 export interface PlayerCoreStateSnapshot {
@@ -24,6 +32,7 @@ export interface PlayerCoreStateSnapshot {
   dragons: Array<Record<string, unknown>>;
   inventory: Array<Record<string, unknown>>;
   sections: Partial<Record<PlayerStateSection, PlayerCoreStateSection>>;
+  feedProgress: PlayerFeedProgress | null;
   restoration: GameStateReadiness;
   preferences: {
     muted: boolean;
@@ -59,6 +68,7 @@ interface PlayerCoreStateRow {
   dragons_json: string;
   inventory_json: string;
   sections_json: string;
+  feed_progress_json: string;
 }
 
 function parseJsonArray(serialized: string): Array<Record<string, unknown>> {
@@ -82,12 +92,54 @@ function parseSections(serialized: string): Partial<Record<PlayerStateSection, P
       !Number.isSafeInteger(section.stateVersion) || Number(section.stateVersion) < 1 ||
       !section.data || typeof section.data !== 'object' || Array.isArray(section.data)
     ) throw new Error('PLAYER_CORE_STATE_CORRUPT');
+    if (!isCanonicalPlayerSection(section.sectionKey, section.data)) throw new Error('PLAYER_CORE_STATE_CORRUPT');
     result[section.sectionKey as PlayerStateSection] = {
       stateVersion: Number(section.stateVersion),
       data: section.data,
     };
   }
   return result;
+}
+
+function parseFeedProgress(serialized: string): PlayerFeedProgress | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(serialized);
+  } catch {
+    throw new Error('PLAYER_CORE_STATE_CORRUPT');
+  }
+  if (value === null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('PLAYER_CORE_STATE_CORRUPT');
+  const progress = value as Record<string, unknown>;
+  const keys = ['progressVersion', 'totalFeeds', 'hearts', 'battlePassXp'];
+  if (Object.keys(progress).length !== keys.length || keys.some((key) => !Object.hasOwn(progress, key)) ||
+      !Number.isSafeInteger(progress.progressVersion) || Number(progress.progressVersion) < 1 ||
+      !Number.isSafeInteger(progress.totalFeeds) || Number(progress.totalFeeds) < 0 ||
+      !Number.isSafeInteger(progress.hearts) || Number(progress.hearts) < 0 ||
+      !Number.isSafeInteger(progress.battlePassXp) || Number(progress.battlePassXp) < 0) {
+    throw new Error('PLAYER_CORE_STATE_CORRUPT');
+  }
+  return {
+    progressVersion: Number(progress.progressVersion),
+    totalFeeds: Number(progress.totalFeeds),
+    hearts: Number(progress.hearts),
+    battlePassXp: Number(progress.battlePassXp),
+  };
+}
+
+function validateFeedProgressConsistency(
+  sections: Partial<Record<PlayerStateSection, PlayerCoreStateSection>>,
+  progress: PlayerFeedProgress | null,
+): void {
+  if (!progress) return;
+  const statsSection = sections.stats?.data as Record<string, unknown> | undefined;
+  const stats = statsSection?.stats as Record<string, unknown> | undefined;
+  const competition = sections.competition?.data as Record<string, unknown> | undefined;
+  const battlePass = competition?.battlePass as Record<string, unknown> | undefined;
+  if ((statsSection && (stats?.totalFeeds !== progress.totalFeeds || stats?.hearts !== progress.hearts)) ||
+      (competition && battlePass?.xp !== progress.battlePassXp)) {
+    throw new Error('PLAYER_CORE_STATE_CORRUPT');
+  }
 }
 
 /** Read only the authenticated player's relational core state; never accepts a client player ID. */
@@ -149,7 +201,13 @@ export async function readPlayerCoreState(
                    WHERE player_id = p.id
                    ORDER BY section_key
                 ) AS s
-            ), '[]') AS sections_json
+            ), '[]') AS sections_json,
+            COALESCE((
+              SELECT json_object(
+                'progressVersion', f.progress_version, 'totalFeeds', f.total_feeds,
+                'hearts', f.hearts, 'battlePassXp', f.battle_pass_xp
+              ) FROM player_feed_progress AS f WHERE f.player_id = p.id LIMIT 1
+            ), 'null') AS feed_progress_json
        FROM players AS p
        JOIN player_wallets AS w ON w.player_id = p.id
        LEFT JOIN player_state_meta AS m ON m.player_id = p.id
@@ -160,6 +218,8 @@ export async function readPlayerCoreState(
 
   if (!row) return null;
   const sections = parseSections(row.sections_json);
+  const feedProgress = parseFeedProgress(row.feed_progress_json);
+  validateFeedProgressConsistency(sections, feedProgress);
   return {
     schemaVersion: 1,
     stateVersion: Number(row.state_version),
@@ -174,6 +234,7 @@ export async function readPlayerCoreState(
     dragons: parseJsonArray(row.dragons_json),
     inventory: parseJsonArray(row.inventory_json),
     sections,
+    feedProgress,
     restoration: describeGameStateReadiness(sections),
     preferences: {
       muted: Number(row.muted) === 1,

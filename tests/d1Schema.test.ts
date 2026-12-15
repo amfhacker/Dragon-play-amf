@@ -16,7 +16,8 @@ const legacyMigration = [
   readFileSync(join(root, 'migrations/d1/0002_player_state_api.sql'), 'utf8'),
 ].join('\n');
 const notificationMigration = readFileSync(join(root, 'migrations/d1/0003_player_notification_preferences.sql'), 'utf8');
-const migration = [legacyMigration, notificationMigration].join('\n');
+const feedProgressMigration = readFileSync(join(root, 'migrations/d1/0004_player_feed_progress.sql'), 'utf8');
+const migration = [legacyMigration, notificationMigration, feedProgressMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -116,8 +117,12 @@ test('the fresh D1 migrations apply to SQLite without PostgreSQL-only types or s
   for (const name of [
     'players', 'player_sessions', 'player_wallets', 'wallet_ledger', 'operation_receipts',
     'player_state_sections', 'player_state_meta', 'player_settings', 'player_dragons', 'inventory', 'missions', 'player_missions',
-    'admin_roles', 'admin_audit_log',
+    'admin_roles', 'admin_audit_log', 'player_feed_progress',
   ]) assert.equal(names.has(name), true, `missing D1 table ${name}`);
+  const progressColumns = db.prepare('PRAGMA table_info(player_feed_progress)').all() as Array<{ name: string }>;
+  for (const name of ['player_id', 'progress_version', 'total_feeds', 'hearts', 'battle_pass_xp', 'updated_at']) {
+    assert.ok(progressColumns.some((column) => column.name === name), `missing player_feed_progress column ${name}`);
+  }
   const settingsColumns = db.prepare('PRAGMA table_info(player_settings)').all() as Array<{ name: string }>;
   for (const name of [
     'notification_enabled', 'notification_auctions', 'notification_feeding',
@@ -144,6 +149,29 @@ test('notification migration preserves existing settings and applies safe defaul
     notification_enabled: 1, notification_auctions: 1, notification_feeding: 1,
     notification_events: 1, notification_tasks: 1,
   });
+  db.close();
+});
+
+test('feed progress migration is additive and leaves existing section rows unchanged', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec(legacyMigration);
+  db.exec(notificationMigration);
+  addPlayer(db);
+  const profile = canonicalProfileSection();
+  db.prepare(
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+     VALUES ('player-1', 'profile', 1, ?)`,
+  ).run(JSON.stringify(profile));
+
+  db.exec(feedProgressMigration);
+  const saved = db.prepare(
+    `SELECT state_version, data_json FROM player_state_sections
+      WHERE player_id = 'player-1' AND section_key = 'profile' LIMIT 1`,
+  ).get() as { state_version: number; data_json: string };
+  assert.equal(saved.state_version, 1);
+  assert.deepEqual(JSON.parse(saved.data_json), profile);
+  assert.equal(count(db, 'player_feed_progress'), 0);
   db.close();
 });
 

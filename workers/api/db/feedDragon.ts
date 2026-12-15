@@ -1,4 +1,5 @@
 import type { D1Database } from './types.ts';
+import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
 
 const OPERATION_TYPE = 'dragon.feed.v1';
 const FEED_RESET_MS = 8 * 60 * 60 * 1000;
@@ -38,6 +39,13 @@ interface ReceiptRow {
 interface SectionRow {
   state_version: number;
   data_json: string;
+}
+
+interface FeedProgressRow {
+  progress_version: number;
+  total_feeds: number;
+  hearts: number;
+  battle_pass_xp: number;
 }
 
 interface FeedReceipt {
@@ -111,11 +119,18 @@ async function findReceipt(db: D1Database, playerId: string, operationId: string
   ).bind(playerId, operationId).first<ReceiptRow>();
 }
 
-async function readSection(db: D1Database, playerId: string, section: 'stats' | 'content'): Promise<SectionRow | null> {
+async function readSection(db: D1Database, playerId: string, section: 'stats' | 'competition'): Promise<SectionRow | null> {
   return db.prepare(
     `SELECT state_version, data_json FROM player_state_sections
       WHERE player_id = ? AND section_key = ? LIMIT 1`,
   ).bind(playerId, section).first<SectionRow>();
+}
+
+async function readFeedProgress(db: D1Database, playerId: string): Promise<FeedProgressRow | null> {
+  return db.prepare(
+    `SELECT progress_version, total_feeds, hearts, battle_pass_xp
+       FROM player_feed_progress WHERE player_id = ? LIMIT 1`,
+  ).bind(playerId).first<FeedProgressRow>();
 }
 
 function parseObject(serialized: string): Record<string, unknown> | null {
@@ -197,22 +212,44 @@ export async function feedDragon(
   if (breedingEndsAt > now) return { kind: 'ineligible', reason: 'breeding' };
   if (feedsProgress >= feedsRequired) return { kind: 'ineligible', reason: 'level_complete' };
 
-  const [statsSection, contentSection] = await Promise.all([
+  const [statsSection, competitionSection, feedProgressRow] = await Promise.all([
     readSection(db, input.playerId, 'stats'),
-    readSection(db, input.playerId, 'content'),
+    readSection(db, input.playerId, 'competition'),
+    readFeedProgress(db, input.playerId),
   ]);
   const statsData = statsSection ? parseObject(statsSection.data_json) : null;
-  const contentData = contentSection ? parseObject(contentSection.data_json) : null;
-  const rawBattlePass = contentData?.battlePass;
-  const battlePassData = rawBattlePass && typeof rawBattlePass === 'object' && !Array.isArray(rawBattlePass)
-    ? rawBattlePass as Record<string, unknown>
-    : null;
-  if ((statsSection && !statsData) || (contentSection && (!contentData || !battlePassData))) {
+  const competitionData = competitionSection ? parseObject(competitionSection.data_json) : null;
+  if ((statsSection && (!statsData || !isCanonicalPlayerSection('stats', statsData))) ||
+      (competitionSection && (!competitionData || !isCanonicalPlayerSection('competition', competitionData)))) {
     return { kind: 'invalid_dragon_state' };
   }
-  const totalFeeds = statsSection ? integer(statsData?.totalFeeds, -1) : 0;
-  const hearts = statsSection ? integer(statsData?.hearts, -1) : 300;
-  const battlePassXp = contentSection ? integer(battlePassData?.xp, -1) : 0;
+  const statsSnapshot = statsData?.stats as Record<string, unknown> | undefined;
+  const battlePassData = competitionData?.battlePass as Record<string, unknown> | undefined;
+  const sectionTotalFeeds = statsSection ? integer(statsSnapshot?.totalFeeds, -1) : null;
+  const sectionHearts = statsSection ? integer(statsSnapshot?.hearts, -1) : null;
+  const sectionBattlePassXp = competitionSection ? integer(battlePassData?.xp, -1) : null;
+  const progressVersion = feedProgressRow ? Number(feedProgressRow.progress_version) : 0;
+  const storedTotalFeeds = feedProgressRow ? integer(feedProgressRow.total_feeds, -1) : null;
+  const storedHearts = feedProgressRow ? integer(feedProgressRow.hearts, -1) : null;
+  const storedBattlePassXp = feedProgressRow ? integer(feedProgressRow.battle_pass_xp, -1) : null;
+  if (feedProgressRow && (!Number.isSafeInteger(progressVersion) || progressVersion < 1 ||
+      storedTotalFeeds === null || storedHearts === null || storedBattlePassXp === null ||
+      storedTotalFeeds < 0 || storedHearts < 0 || storedBattlePassXp < 0)) {
+    return { kind: 'invalid_dragon_state' };
+  }
+  if (statsSection && (sectionTotalFeeds === null || sectionHearts === null || sectionTotalFeeds < 0 || sectionHearts < 0)) {
+    return { kind: 'invalid_dragon_state' };
+  }
+  if (competitionSection && (sectionBattlePassXp === null || sectionBattlePassXp < 0)) {
+    return { kind: 'invalid_dragon_state' };
+  }
+  if (feedProgressRow && ((statsSection && (storedTotalFeeds !== sectionTotalFeeds || storedHearts !== sectionHearts)) ||
+      (competitionSection && storedBattlePassXp !== sectionBattlePassXp))) {
+    return { kind: 'invalid_dragon_state' };
+  }
+  const totalFeeds = storedTotalFeeds ?? sectionTotalFeeds ?? 0;
+  const hearts = storedHearts ?? sectionHearts ?? 300;
+  const battlePassXp = storedBattlePassXp ?? sectionBattlePassXp ?? 0;
   if (totalFeeds === null || hearts === null || battlePassXp === null || totalFeeds < 0 || hearts < 0 || battlePassXp < 0) {
     return { kind: 'invalid_dragon_state' };
   }
@@ -238,18 +275,14 @@ export async function feedDragon(
       !Number.isSafeInteger(battlePassXp + battlePassXpGain)) {
     return { kind: 'invalid_dragon_state' };
   }
-  const nextStatsData = {
-    ...(statsData ?? {}),
-    totalFeeds: totalFeeds + 1,
-    hearts: hearts + heartsGain,
-  };
-  const nextContentData = {
-    ...(contentData ?? {}),
-    battlePass: {
-      ...(battlePassData ?? {}),
-      xp: battlePassXp + battlePassXpGain,
-    },
-  };
+  const nextStatsData = statsData && statsSnapshot ? {
+    ...statsData,
+    stats: { ...statsSnapshot, totalFeeds: totalFeeds + 1, hearts: hearts + heartsGain },
+  } : null;
+  const nextCompetitionData = competitionData && battlePassData ? {
+    ...competitionData,
+    battlePass: { ...battlePassData, xp: battlePassXp + battlePassXpGain },
+  } : null;
   const stateVersion = input.expectedStateVersion + 1;
   const nextPayload = {
     ...payload,
@@ -293,7 +326,7 @@ export async function feedDragon(
   const markerBinds = [input.playerId, stateVersion, input.operationId, payloadHash] as const;
   const noReceiptBinds = [input.playerId, input.operationId] as const;
   const statsVersion = statsSection?.state_version ?? 0;
-  const contentVersion = contentSection?.state_version ?? 0;
+  const competitionVersion = competitionSection?.state_version ?? 0;
 
   const results = await db.batch([
     db.prepare(
@@ -311,13 +344,13 @@ export async function feedDragon(
                  SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'stats' AND state_version = ?
                ))
           AND ((? = 0 AND NOT EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'content'
+                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'competition'
                )) OR EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'content' AND state_version = ?
+                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'competition' AND state_version = ?
                ))`,
     ).bind(input.operationId, payloadHash, input.playerId, input.expectedStateVersion,
       statsVersion, input.playerId, input.playerId, statsVersion,
-      contentVersion, input.playerId, input.playerId, contentVersion),
+      competitionVersion, input.playerId, input.playerId, competitionVersion),
     db.prepare(
       `UPDATE player_wallets SET corn_units = corn_units - ?,
               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -328,23 +361,28 @@ export async function feedDragon(
         WHERE id = ? AND player_id = ? AND ${marker} AND ${noReceipt}`,
     ).bind(JSON.stringify(nextPayload), input.dragonId, input.playerId, ...markerBinds, ...noReceiptBinds),
     db.prepare(
-      `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
-       SELECT ?, 'stats', ?, ? WHERE ${marker} AND ${noReceipt}
-       ON CONFLICT(player_id, section_key) DO UPDATE SET
-         state_version = excluded.state_version, data_json = excluded.data_json,
+      `INSERT INTO player_feed_progress
+         (player_id, progress_version, total_feeds, hearts, battle_pass_xp)
+       SELECT ?, ?, ?, ?, ? WHERE ${marker} AND ${noReceipt}
+       ON CONFLICT(player_id) DO UPDATE SET
+         progress_version = excluded.progress_version, total_feeds = excluded.total_feeds,
+         hearts = excluded.hearts, battle_pass_xp = excluded.battle_pass_xp,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE player_state_sections.state_version = ? AND ${marker} AND ${noReceipt}`,
-    ).bind(input.playerId, statsVersion + 1, JSON.stringify(nextStatsData),
-      ...markerBinds, ...noReceiptBinds, statsVersion, ...markerBinds, ...noReceiptBinds),
+       WHERE player_feed_progress.progress_version = ?`,
+    ).bind(input.playerId, progressVersion + 1, totalFeeds + 1, hearts + heartsGain,
+      battlePassXp + battlePassXpGain, ...markerBinds, ...noReceiptBinds, progressVersion),
     db.prepare(
-      `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
-       SELECT ?, 'content', ?, ? WHERE ${marker} AND ${noReceipt}
-       ON CONFLICT(player_id, section_key) DO UPDATE SET
-         state_version = excluded.state_version, data_json = excluded.data_json,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE player_state_sections.state_version = ? AND ${marker} AND ${noReceipt}`,
-    ).bind(input.playerId, contentVersion + 1, JSON.stringify(nextContentData),
-      ...markerBinds, ...noReceiptBinds, contentVersion, ...markerBinds, ...noReceiptBinds),
+      `UPDATE player_state_sections
+          SET state_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE player_id = ? AND section_key = 'stats' AND state_version = ?
+          AND ${marker} AND ${noReceipt}`,
+    ).bind(statsVersion + 1, JSON.stringify(nextStatsData), input.playerId, statsVersion, ...markerBinds, ...noReceiptBinds),
+    db.prepare(
+      `UPDATE player_state_sections
+          SET state_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE player_id = ? AND section_key = 'competition' AND state_version = ?
+          AND ${marker} AND ${noReceipt}`,
+    ).bind(competitionVersion + 1, JSON.stringify(nextCompetitionData), input.playerId, competitionVersion, ...markerBinds, ...noReceiptBinds),
     db.prepare(
       `INSERT INTO wallet_ledger
          (player_id, currency_code, amount_units, balance_after_units, operation_id, reason, reference_type, reference_id)
@@ -364,8 +402,9 @@ export async function feedDragon(
 
   if (results[1]?.meta.changes === 1) {
     if (results[2]?.meta.changes !== 1 || results[3]?.meta.changes !== 1 ||
-        results[4]?.meta.changes !== 1 || results[5]?.meta.changes !== 1 ||
-        results[6]?.meta.changes !== 1 || results[7]?.meta.changes !== 1) {
+        results[4]?.meta.changes !== 1 || results[5]?.meta.changes !== (statsSection ? 1 : 0) ||
+        results[6]?.meta.changes !== (competitionSection ? 1 : 0) ||
+        results[7]?.meta.changes !== 1 || results[8]?.meta.changes !== 1) {
       throw new Error('FEED_DRAGON_ATOMIC_WRITE_INVARIANT_FAILED');
     }
     return { kind: 'committed', receipt };

@@ -165,7 +165,15 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (!token) return json({ ok: false, error: 'unauthorized' }, 401);
     const player = await findAuthenticatedPlayer(env.DB, token);
     if (!player) return json({ ok: false, error: 'unauthorized' }, 401);
-    const coreState = await readPlayerCoreState(env.DB, player.id);
+    let coreState;
+    try {
+      coreState = await readPlayerCoreState(env.DB, player.id);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'PLAYER_CORE_STATE_CORRUPT') {
+        return json({ ok: false, error: 'state_corrupt' }, 500);
+      }
+      throw error;
+    }
     if (!coreState) return json({ ok: false, error: 'state_unavailable' }, 409);
     return json({ ok: true, coreState });
   }
