@@ -27,7 +27,7 @@ function response(coreState: unknown, status = 200): Response {
   });
 }
 
-test('core-state client uses same-origin read-only GET with cookie credentials', async () => {
+test('core-state client uses same-origin GET and fails closed on incomplete ready coverage', async () => {
   let request: { input: RequestInfo | URL; init?: RequestInit } | undefined;
   const result = await readReadyPlayerCoreState(async (input, init) => {
     request = { input, init };
@@ -37,7 +37,30 @@ test('core-state client uses same-origin read-only GET with cookie credentials',
   assert.equal(request?.input, '/api/player/core-state');
   assert.equal(request?.init?.method, 'GET');
   assert.equal(request?.init?.credentials, 'same-origin');
-  assert.equal(result.kind, 'ready');
+  assert.equal(result.kind, 'partial');
+  if (result.kind === 'partial') {
+    assert.ok(result.missingDomains.includes('player-profile'));
+    assert.ok(result.missingDomains.includes('section:profile'));
+  }
+});
+
+test('core-state client reports missing canonical section fields even when server says ready', async () => {
+  const supportedDomains = [
+    'player-profile', 'wallet', 'owned-dragons', 'inventory', 'display-preferences',
+    'versioned-json-sections', 'complete-egg-board-and-breeding-storage',
+    'dragon-customization-vault-storage', 'server-authoritative-claims-and-progression',
+    'market-and-escrow-domain-storage', 'alliance-and-competition-domain-storage',
+  ];
+  const result = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: { status: 'ready', supportedDomains, missingDomains: [] },
+    sections: { profile: { stateVersion: 1, schemaVersion: 1, data: { username: 'Test' } } },
+  })));
+
+  assert.equal(result.kind, 'partial');
+  if (result.kind === 'partial') {
+    assert.ok(result.missingDomains.includes('section:profile.activeDuckIndex'));
+    assert.ok(result.missingDomains.includes('section:eggs'));
+  }
 });
 
 test('core-state client fails closed on partial restoration and does not return its data', async () => {

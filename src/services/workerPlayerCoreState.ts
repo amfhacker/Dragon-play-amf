@@ -9,6 +9,35 @@ export const PLAYER_STATE_SECTION_KEYS = [
   'settings',
 ] as const;
 
+const REQUIRED_RESTORATION_DOMAINS = [
+  'player-profile',
+  'wallet',
+  'owned-dragons',
+  'inventory',
+  'display-preferences',
+  'versioned-json-sections',
+  'complete-egg-board-and-breeding-storage',
+  'dragon-customization-vault-storage',
+  'server-authoritative-claims-and-progression',
+  'market-and-escrow-domain-storage',
+  'alliance-and-competition-domain-storage',
+] as const;
+
+const REQUIRED_SECTION_FIELDS: Record<(typeof PLAYER_STATE_SECTION_KEYS)[number], readonly string[]> = {
+  profile: ['username', 'activeDuckIndex', 'unlockedSlots', 'weekendEventIndex', 'weekendEventEndsAt'],
+  eggs: ['breedingEggs', 'luckyBreedingEggs', 'grid', 'eggQueue'],
+  content: [
+    'godOrders', 'godCards', 'claimedDailyLevelRewards', 'claimedChallengeRewards', 'claimedAchievements',
+    'claimedSocials', 'claimedHeartMilestones', 'claimedTreasureSteps', 'claimedHonorPacks', 'usedPromoCodes',
+    'flipCoins', 'unlockedSkins',
+  ],
+  market: ['marketListings', 'activeEscrowBids', 'followedAuctionIds'],
+  alliance: ['pack'],
+  competition: ['tournament', 'league', 'battlePass'],
+  stats: ['treasury', 'dailyTasks', 'stats', 'activeBuffs'],
+  settings: ['notificationPrefs', 'muted', 'hapticsEnabled', 'dragonMotionEnabled'],
+};
+
 export interface PlayerCoreStateSnapshot {
   schemaVersion: 1;
   stateVersion: number;
@@ -74,6 +103,37 @@ function isSafeInteger(value: unknown, minimum = 0): value is number {
 
 function isObjectArray(value: unknown): value is Array<Record<string, unknown>> {
   return Array.isArray(value) && value.every(isRecord);
+}
+
+function findMissingRestoreCoverage(value: Record<string, unknown>): string[] | null {
+  const restoration = value.restoration;
+  const sections = value.sections;
+  if (!isRecord(restoration) || restoration.status !== 'ready' ||
+      !isStringArray(restoration.supportedDomains) || !Array.isArray(restoration.missingDomains) ||
+      !restoration.missingDomains.every((domain) => typeof domain === 'string') || !isRecord(sections)) return null;
+
+  const missing = new Set<string>(restoration.missingDomains as string[]);
+  for (const domain of REQUIRED_RESTORATION_DOMAINS) {
+    if (!restoration.supportedDomains.includes(domain)) missing.add(domain);
+  }
+
+  for (const sectionKey of PLAYER_STATE_SECTION_KEYS) {
+    const section = sections[sectionKey];
+    if (section === undefined) {
+      missing.add(`section:${sectionKey}`);
+      continue;
+    }
+    if (!isRecord(section) || !isRecord(section.data) || section.schemaVersion !== 1 ||
+        !isSafeInteger(section.stateVersion, 1)) return null;
+    const expectedFields = REQUIRED_SECTION_FIELDS[sectionKey];
+    const actualFields = Object.keys(section.data);
+    if (actualFields.some((field) => !expectedFields.includes(field))) return null;
+    for (const field of expectedFields) {
+      if (!Object.hasOwn(section.data, field)) missing.add(`section:${sectionKey}.${field}`);
+    }
+  }
+
+  return [...missing];
 }
 
 function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
@@ -200,7 +260,10 @@ export async function readReadyPlayerCoreState(
   }
 
   const snapshot = parseReadySnapshot(coreState);
-  return snapshot
-    ? { kind: 'ready', snapshot }
-    : { kind: 'unavailable', reason: 'invalid-response' };
+  if (!snapshot) return { kind: 'unavailable', reason: 'invalid-response' };
+
+  const missingCoverage = findMissingRestoreCoverage(coreState);
+  if (missingCoverage === null) return { kind: 'unavailable', reason: 'invalid-response' };
+  if (missingCoverage.length > 0) return { kind: 'partial', missingDomains: missingCoverage };
+  return { kind: 'ready', snapshot };
 }
