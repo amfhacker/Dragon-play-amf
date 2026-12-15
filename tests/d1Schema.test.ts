@@ -18,7 +18,8 @@ const legacyMigration = [
 const notificationMigration = readFileSync(join(root, 'migrations/d1/0003_player_notification_preferences.sql'), 'utf8');
 const feedProgressMigration = readFileSync(join(root, 'migrations/d1/0004_player_feed_progress.sql'), 'utf8');
 const sectionSchemaMigration = readFileSync(join(root, 'migrations/d1/0005_player_state_section_schema_version.sql'), 'utf8');
-const migration = [legacyMigration, notificationMigration, feedProgressMigration, sectionSchemaMigration].join('\n');
+const collectionKindMigration = readFileSync(join(root, 'migrations/d1/0006_player_dragon_collection_kind.sql'), 'utf8');
+const migration = [legacyMigration, notificationMigration, feedProgressMigration, sectionSchemaMigration, collectionKindMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -200,6 +201,38 @@ test('section schema migration assigns version 1 without changing existing paylo
   db.close();
 });
 
+test('dragon collection classification is explicit and fail-closed for legacy rows', () => {
+  const db = createDb();
+  addPlayer(db);
+  const columns = db.prepare('PRAGMA table_info(player_dragons)').all() as Array<{ name: string }>;
+  assert.ok(columns.some((column) => column.name === 'collection_kind'));
+
+  db.prepare(
+    `INSERT INTO player_dragons (id, player_id, name, skin, rarity, slot_index)
+     VALUES ('legacy-dragon', 'player-1', 'Legacy Dragon', 'classic', 'COMMON', NULL)`,
+  ).run();
+  const legacy = db.prepare(
+    "SELECT collection_kind FROM player_dragons WHERE id = 'legacy-dragon' LIMIT 1",
+  ).get() as { collection_kind: string };
+  assert.equal(legacy.collection_kind, 'UNCLASSIFIED');
+
+  assert.throws(() => db.prepare(
+    `INSERT INTO player_dragons (id, player_id, name, skin, rarity, collection_kind, slot_index)
+     VALUES ('invalid-vault', 'player-1', 'Invalid Vault', 'classic', 'COMMON', 'CUSTOMIZED_VAULT', 0)`,
+  ).run());
+  db.prepare(
+    `INSERT INTO player_dragons (id, player_id, name, skin, rarity, collection_kind, slot_index)
+     VALUES ('valid-vault', 'player-1', 'Valid Vault', 'classic', 'COMMON', 'CUSTOMIZED_VAULT', NULL)`,
+  ).run();
+  assert.equal(db.prepare(
+    "SELECT collection_kind FROM player_dragons WHERE id = 'valid-vault' LIMIT 1",
+  ).get()?.collection_kind, 'CUSTOMIZED_VAULT');
+  assert.throws(() => db.prepare(
+    "UPDATE player_dragons SET slot_index = 1 WHERE id = 'valid-vault'",
+  ).run());
+  db.close();
+});
+
 test('development seed is synthetic, creates no admin, and is safe to re-run', () => {
   const db = createDb();
   db.exec(seed);
@@ -265,11 +298,12 @@ test('new Telegram identity receives one D1 starter wallet, ledger, receipt, and
   assert.equal(firstWallet?.medal_units, 47);
 
   const dragons = db.prepare(
-    'SELECT id, player_id, level, slot_index, payload_json FROM player_dragons WHERE player_id = ? ORDER BY slot_index',
-  ).all(firstPlayer.id) as Array<{ id: string; player_id: string; level: number; slot_index: number; payload_json: string }>;
+    'SELECT id, player_id, level, slot_index, collection_kind, payload_json FROM player_dragons WHERE player_id = ? ORDER BY slot_index',
+  ).all(firstPlayer.id) as Array<{ id: string; player_id: string; level: number; slot_index: number; collection_kind: string; payload_json: string }>;
   assert.equal(dragons.length, 3);
   assert.equal(new Set(dragons.map((dragon) => dragon.id)).size, 3);
   assert.ok(dragons.every((dragon) => dragon.player_id === firstPlayer.id));
+  assert.ok(dragons.every((dragon) => dragon.collection_kind === 'ROSTER'));
   assert.deepEqual(dragons.map((dragon) => [dragon.level, dragon.slot_index]), [[1, 0], [2, 1], [3, 2]]);
   assert.ok(dragons.every((dragon) => !dragon.id.startsWith('dragon_')));
   assert.equal(JSON.parse(dragons[1].payload_json).feedsProgress, 12);

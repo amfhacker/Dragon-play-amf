@@ -39,7 +39,7 @@ const REQUIRED_SECTION_FIELDS: Record<(typeof PLAYER_STATE_SECTION_KEYS)[number]
 };
 
 export interface PlayerCoreStateSnapshot {
-  schemaVersion: 1;
+  schemaVersion: 2;
   stateVersion: number;
   profile: { username: string | null; firstName: string };
   wallet: {
@@ -105,6 +105,10 @@ function isObjectArray(value: unknown): value is Array<Record<string, unknown>> 
   return Array.isArray(value) && value.every(isRecord);
 }
 
+function isCollectionKind(value: unknown): value is 'ROSTER' | 'CUSTOMIZED_VAULT' | 'UNCLASSIFIED' {
+  return value === 'ROSTER' || value === 'CUSTOMIZED_VAULT' || value === 'UNCLASSIFIED';
+}
+
 function findMissingRestoreCoverage(value: Record<string, unknown>): string[] | null {
   const restoration = value.restoration;
   const sections = value.sections;
@@ -133,11 +137,19 @@ function findMissingRestoreCoverage(value: Record<string, unknown>): string[] | 
     }
   }
 
+  if (!isObjectArray(value.dragons)) return null;
+  if (value.dragons.some((dragon) => !isCollectionKind(dragon.collectionKind))) {
+    if (value.dragons.some((dragon) => dragon.collectionKind !== undefined && !isCollectionKind(dragon.collectionKind))) return null;
+    missing.add('dragon-collection-classification');
+  } else if (value.dragons.some((dragon) => dragon.collectionKind === 'UNCLASSIFIED')) {
+    missing.add('dragon-collection-classification');
+  }
+
   return [...missing];
 }
 
 function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
-  if (!isRecord(value) || value.schemaVersion !== 1) return null;
+  if (!isRecord(value) || value.schemaVersion !== 2) return null;
   if (!isSafeInteger(value.stateVersion)) return null;
   if (!isRecord(value.profile) ||
       !(value.profile.username === null || typeof value.profile.username === 'string') ||
@@ -147,6 +159,7 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
     'cornUnits', 'starsUnits', 'amfCents', 'allianceCoinUnits', 'medalUnits',
   ].some((key) => !isSafeInteger(wallet[key]))) return null;
   if (!isObjectArray(value.dragons) || !isObjectArray(value.inventory)) return null;
+  if (value.dragons.some((dragon) => dragon.collectionKind !== undefined && !isCollectionKind(dragon.collectionKind))) return null;
   if (!isRecord(value.sections)) return null;
   let feedProgress: PlayerCoreStateSnapshot['feedProgress'] = null;
   if (value.feedProgress !== undefined && value.feedProgress !== null) {
@@ -191,7 +204,7 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
       notificationKeys.some((key) => typeof notificationPrefs[key] !== 'boolean')) return null;
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     stateVersion: value.stateVersion,
     profile: { username: value.profile.username, firstName: value.profile.firstName },
     wallet: {
@@ -253,7 +266,7 @@ export async function readReadyPlayerCoreState(
   }
 
   const coreState = payload.coreState;
-  if (coreState.schemaVersion !== 1) return { kind: 'unavailable', reason: 'unsupported-schema' };
+  if (coreState.schemaVersion !== 2) return { kind: 'unavailable', reason: 'unsupported-schema' };
   if (isRecord(coreState.restoration) && coreState.restoration.status === 'partial' &&
       isStringArray(coreState.restoration.missingDomains)) {
     return { kind: 'partial', missingDomains: coreState.restoration.missingDomains };

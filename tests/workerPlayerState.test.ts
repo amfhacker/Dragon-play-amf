@@ -15,6 +15,7 @@ const migration = [
   readFileSync(join(root, 'migrations/d1/0003_player_notification_preferences.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0004_player_feed_progress.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0005_player_state_section_schema_version.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0006_player_dragon_collection_kind.sql'), 'utf8'),
 ].join('\n');
 const BOT_TOKEN = 'test-bot-token-never-a-real-secret';
 const URL = 'https://example.test';
@@ -164,7 +165,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
       stateVersion: number;
       profile: { username: string | null };
       wallet: { cornUnits: number; amfCents: number };
-      dragons: Array<{ id: string; level: number; payload: { feedsRequired: number } }>;
+      dragons: Array<{ id: string; level: number; collectionKind: string; payload: { feedsRequired: number } }>;
       inventory: Array<{ itemKey: string; quantityUnits: number; payload: { source: string } }>;
       sections: Record<string, { stateVersion: number; schemaVersion: number; data: Record<string, unknown> }>;
       feedProgress: null;
@@ -176,7 +177,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
     };
   };
   assert.equal(payload.ok, true);
-  assert.equal(payload.coreState.schemaVersion, 1);
+  assert.equal(payload.coreState.schemaVersion, 2);
   assert.equal(payload.coreState.stateVersion, 0);
   assert.equal(payload.coreState.profile.username, 'state_918270010');
   assert.deepEqual(payload.coreState.wallet, {
@@ -187,6 +188,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
     medalUnits: 47,
   });
   assert.deepEqual(payload.coreState.dragons.map((dragon) => dragon.level), [1, 2, 3]);
+  assert.ok(payload.coreState.dragons.every((dragon) => dragon.collectionKind === 'ROSTER'));
   assert.ok(payload.coreState.dragons.every((dragon) => dragon.payload.feedsRequired > 0));
   assert.ok(payload.coreState.dragons.every((dragon) => Boolean(
     db.prepare('SELECT 1 FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1')
@@ -501,6 +503,34 @@ test('feed intent rejects a dragon in a slot beyond the three D1-supported open 
   assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ? LIMIT 1').get(owner.playerId)?.corn_units, 480);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND reason = 'dragon feeding'").get(owner.playerId)?.count, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, 'feed-locked-slot-0001')?.count, 0);
+  db.close();
+});
+
+test('feed intent rejects vault and unclassified dragons without economic or progress writes', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  for (const [playerNumber, collectionKind, operationId] of [
+    [918270030, 'CUSTOMIZED_VAULT', 'feed-vault-00001'],
+    [918270031, 'UNCLASSIFIED', 'feed-unclassified-00001'],
+  ] as const) {
+    const owner = await createPlayer(env, playerNumber);
+    const dragonId = String(db.prepare(
+      'SELECT id FROM player_dragons WHERE player_id = ? AND slot_index = 0 LIMIT 1',
+    ).get(owner.playerId)?.id);
+    db.prepare(
+      'UPDATE player_dragons SET collection_kind = ?, slot_index = NULL WHERE player_id = ? AND id = ?',
+    ).run(collectionKind, owner.playerId, dragonId);
+
+    const response = await feedRequest(env, owner.cookie, {
+      operationId, expectedStateVersion: 0, dragonId,
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json() as { error: string }).error, 'collection_not_roster');
+    assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ? LIMIT 1').get(owner.playerId)?.corn_units, 480);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND reason = 'dragon feeding'").get(owner.playerId)?.count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, operationId)?.count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM player_feed_progress WHERE player_id = ?').get(owner.playerId)?.count, 0);
+  }
   db.close();
 });
 

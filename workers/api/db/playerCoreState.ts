@@ -17,7 +17,7 @@ export interface PlayerFeedProgress {
 }
 
 export interface PlayerCoreStateSnapshot {
-  schemaVersion: 1;
+  schemaVersion: 2;
   stateVersion: number;
   profile: {
     username: string | null;
@@ -30,7 +30,7 @@ export interface PlayerCoreStateSnapshot {
     allianceCoinUnits: number;
     medalUnits: number;
   };
-  dragons: Array<Record<string, unknown>>;
+  dragons: Array<Record<string, unknown> & { collectionKind: 'ROSTER' | 'CUSTOMIZED_VAULT' | 'UNCLASSIFIED' }>;
   inventory: Array<Record<string, unknown>>;
   sections: Partial<Record<PlayerStateSection, PlayerCoreStateSection>>;
   feedProgress: PlayerFeedProgress | null;
@@ -78,6 +78,15 @@ function parseJsonArray(serialized: string): Array<Record<string, unknown>> {
     throw new Error('PLAYER_CORE_STATE_CORRUPT');
   }
   return value as Array<Record<string, unknown>>;
+}
+
+function parseDragonArray(serialized: string): PlayerCoreStateSnapshot['dragons'] {
+  const dragons = parseJsonArray(serialized);
+  if (dragons.some((dragon) => dragon.collectionKind !== 'ROSTER' &&
+      dragon.collectionKind !== 'CUSTOMIZED_VAULT' && dragon.collectionKind !== 'UNCLASSIFIED')) {
+    throw new Error('PLAYER_CORE_STATE_CORRUPT');
+  }
+  return dragons as PlayerCoreStateSnapshot['dragons'];
 }
 
 function parseSections(serialized: string): Partial<Record<PlayerStateSection, PlayerCoreStateSection>> {
@@ -169,11 +178,12 @@ export async function readPlayerCoreState(
                 'level', d.level, 'customLevel', d.custom_level, 'sizeTier', d.size_tier,
                 'gear', d.gear, 'aura', d.aura, 'skillLevel', d.skill_level,
                 'trainingLevel', d.training_level, 'powerRating', d.power_rating,
+                'collectionKind', d.collection_kind,
                 'slotIndex', d.slot_index, 'payload', json(d.payload_json)
               ))
                 FROM (
                   SELECT id, name, skin, rarity, level, custom_level, size_tier,
-                         gear, aura, skill_level, training_level, power_rating,
+                         gear, aura, skill_level, training_level, power_rating, collection_kind,
                          slot_index, payload_json
                     FROM player_dragons
                    WHERE player_id = p.id
@@ -225,7 +235,7 @@ export async function readPlayerCoreState(
   const feedProgress = parseFeedProgress(row.feed_progress_json);
   validateFeedProgressConsistency(sections, feedProgress);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     stateVersion: Number(row.state_version),
     profile: { username: row.username, firstName: row.first_name },
     wallet: {
@@ -235,7 +245,7 @@ export async function readPlayerCoreState(
       allianceCoinUnits: Number(row.alliance_coin_units),
       medalUnits: Number(row.medal_units),
     },
-    dragons: parseJsonArray(row.dragons_json),
+    dragons: parseDragonArray(row.dragons_json),
     inventory: parseJsonArray(row.inventory_json),
     sections,
     feedProgress,

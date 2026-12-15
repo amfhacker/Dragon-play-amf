@@ -4,7 +4,7 @@ import { readReadyPlayerCoreState } from '../src/services/workerPlayerCoreState.
 
 function snapshot(overrides: Record<string, unknown> = {}) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     stateVersion: 0,
     profile: { username: null, firstName: 'Test' },
     wallet: { cornUnits: 0, starsUnits: 0, amfCents: 0, allianceCoinUnits: 0, medalUnits: 0 },
@@ -97,8 +97,29 @@ test('core-state client fails closed on partial restoration and does not return 
   assert.deepEqual(result, { kind: 'partial', missingDomains: ['eggs', 'market'] });
 });
 
+test('core-state client marks missing dragon collection classification as partial', async () => {
+  const result = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: { status: 'ready', supportedDomains: COMPLETE_RESTORE_DOMAINS, missingDomains: [] },
+    dragons: [{ id: 'dragon-1', collectionKind: 'ROSTER' }, { id: 'dragon-2' }],
+  })));
+
+  assert.equal(result.kind, 'partial');
+  if (result.kind === 'partial') assert.ok(result.missingDomains.includes('dragon-collection-classification'));
+});
+
+test('core-state client marks UNCLASSIFIED dragons as partial', async () => {
+  const result = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: { status: 'ready', supportedDomains: COMPLETE_RESTORE_DOMAINS, missingDomains: [] },
+    dragons: [{ id: 'dragon-1', collectionKind: 'UNCLASSIFIED' }],
+  })));
+
+  assert.equal(result.kind, 'partial');
+  if (result.kind === 'partial') assert.ok(result.missingDomains.includes('dragon-collection-classification'));
+});
+
 test('core-state client rejects unknown schema and malformed ready snapshots', async () => {
-  const unknownSchema = await readReadyPlayerCoreState(async () => response(snapshot({ schemaVersion: 2 })));
+  const oldSchema = await readReadyPlayerCoreState(async () => response(snapshot({ schemaVersion: 1 })));
+  const unknownSchema = await readReadyPlayerCoreState(async () => response(snapshot({ schemaVersion: 3 })));
   const malformed = await readReadyPlayerCoreState(async () => response(snapshot({
     wallet: { cornUnits: -1, starsUnits: 0, amfCents: 0, allianceCoinUnits: 0, medalUnits: 0 },
   })));
@@ -115,6 +136,7 @@ test('core-state client rejects unknown schema and malformed ready snapshots', a
     },
   })));
 
+  assert.deepEqual(oldSchema, { kind: 'unavailable', reason: 'unsupported-schema' });
   assert.deepEqual(unknownSchema, { kind: 'unavailable', reason: 'unsupported-schema' });
   assert.deepEqual(malformed, { kind: 'unavailable', reason: 'invalid-response' });
   assert.deepEqual(unknownSection, { kind: 'unavailable', reason: 'invalid-response' });

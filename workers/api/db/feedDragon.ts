@@ -28,6 +28,7 @@ interface FeedRow {
   rarity: string;
   level: number;
   size_tier: string;
+  collection_kind: 'ROSTER' | 'CUSTOMIZED_VAULT' | 'UNCLASSIFIED';
   slot_index: number | null;
   payload_json: string;
 }
@@ -74,7 +75,7 @@ export type FeedDragonResult =
   | { kind: 'conflict'; stateVersion: number }
   | { kind: 'operation_id_reused' }
   | { kind: 'not_found' }
-  | { kind: 'ineligible'; reason: 'breeding' | 'level_complete' | 'locked_slot' }
+  | { kind: 'ineligible'; reason: 'breeding' | 'level_complete' | 'locked_slot' | 'collection_not_roster' }
   | { kind: 'invalid_dragon_state' }
   | { kind: 'insufficient_energy'; requiredEnergy: number };
 
@@ -179,7 +180,7 @@ export async function feedDragon(
 
   const row = await db.prepare(
     `SELECT COALESCE(m.state_version, 0) AS state_version, w.corn_units,
-            d.id AS dragon_id, d.name, d.skin, d.rarity, d.level, d.size_tier,
+            d.id AS dragon_id, d.name, d.skin, d.rarity, d.level, d.size_tier, d.collection_kind,
             d.slot_index, d.payload_json
        FROM players p
        JOIN player_wallets w ON w.player_id = p.id
@@ -191,6 +192,9 @@ export async function feedDragon(
   if (!row) return { kind: 'not_found' };
   if (Number(row.state_version) !== input.expectedStateVersion) {
     return { kind: 'conflict', stateVersion: Number(row.state_version) };
+  }
+  if (row.collection_kind !== 'ROSTER') {
+    return { kind: 'ineligible', reason: 'collection_not_roster' };
   }
   // D1 does not yet persist purchased slot unlocks; only the three default slots are eligible.
   if (!Number.isSafeInteger(row.slot_index) || Number(row.slot_index) < 0 || Number(row.slot_index) >= 3) {
