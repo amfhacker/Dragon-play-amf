@@ -13,11 +13,13 @@ export const PLAYER_STATE_SECTIONS = [
 ] as const;
 
 export type PlayerStateSection = (typeof PLAYER_STATE_SECTIONS)[number];
+export const PLAYER_SECTION_SCHEMA_VERSION = 1;
 
 export interface PlayerSectionRecord {
   player_id: string;
   section_key: PlayerStateSection;
   state_version: number;
+  schema_version: number;
   data_json: string;
   updated_at: string;
 }
@@ -46,14 +48,17 @@ export async function savePlayerSection(
   if (typeof dataJson !== 'string') throw new TypeError('INVALID_SECTION_DATA');
 
   const result = await db.prepare(
-    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
-     VALUES (?, ?, 1, ?)
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, schema_version, data_json)
+     VALUES (?, ?, 1, ?, ?)
      ON CONFLICT(player_id, section_key) DO UPDATE SET
        state_version = player_state_sections.state_version + 1,
+       schema_version = excluded.schema_version,
        data_json = excluded.data_json,
        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-     WHERE player_state_sections.state_version = ?`,
-  ).bind(input.playerId, input.section, dataJson, input.expectedVersion).run();
+     WHERE player_state_sections.state_version = ?
+       AND player_state_sections.schema_version = ?`,
+  ).bind(input.playerId, input.section, PLAYER_SECTION_SCHEMA_VERSION, dataJson,
+    input.expectedVersion, PLAYER_SECTION_SCHEMA_VERSION).run();
 
   return result.success && result.meta.changes === 1;
 }
@@ -64,7 +69,7 @@ export async function findPlayerSection(
   section: PlayerStateSection,
 ): Promise<PlayerSectionRecord | null> {
   return db.prepare(
-    `SELECT player_id, section_key, state_version, data_json, updated_at
+    `SELECT player_id, section_key, state_version, schema_version, data_json, updated_at
        FROM player_state_sections
       WHERE player_id = ? AND section_key = ?
       LIMIT 1`,

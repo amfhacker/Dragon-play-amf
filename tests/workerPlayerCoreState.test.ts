@@ -62,6 +62,9 @@ test('core-state client rejects unknown schema and malformed ready snapshots', a
   const unknownSection = await readReadyPlayerCoreState(async () => response(snapshot({
     sections: { forged: { stateVersion: 1, data: {} } },
   })));
+  const unknownSectionSchema = await readReadyPlayerCoreState(async () => response(snapshot({
+    sections: { stats: { stateVersion: 1, schemaVersion: 2, data: {} } },
+  })));
   const invalidNotificationPrefs = await readReadyPlayerCoreState(async () => response(snapshot({
     preferences: {
       muted: false, hapticsEnabled: true, dragonMotionEnabled: false,
@@ -72,6 +75,7 @@ test('core-state client rejects unknown schema and malformed ready snapshots', a
   assert.deepEqual(unknownSchema, { kind: 'unavailable', reason: 'unsupported-schema' });
   assert.deepEqual(malformed, { kind: 'unavailable', reason: 'invalid-response' });
   assert.deepEqual(unknownSection, { kind: 'unavailable', reason: 'invalid-response' });
+  assert.deepEqual(unknownSectionSchema, { kind: 'unavailable', reason: 'invalid-response' });
   assert.deepEqual(invalidNotificationPrefs, { kind: 'unavailable', reason: 'invalid-response' });
 });
 

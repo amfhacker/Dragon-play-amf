@@ -14,6 +14,7 @@ const migration = [
   readFileSync(join(root, 'migrations/d1/0002_player_state_api.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0003_player_notification_preferences.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0004_player_feed_progress.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0005_player_state_section_schema_version.sql'), 'utf8'),
 ].join('\n');
 const BOT_TOKEN = 'test-bot-token-never-a-real-secret';
 const URL = 'https://example.test';
@@ -165,7 +166,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
       wallet: { cornUnits: number; amfCents: number };
       dragons: Array<{ id: string; level: number; payload: { feedsRequired: number } }>;
       inventory: Array<{ itemKey: string; quantityUnits: number; payload: { source: string } }>;
-      sections: Record<string, { stateVersion: number; data: Record<string, unknown> }>;
+      sections: Record<string, { stateVersion: number; schemaVersion: number; data: Record<string, unknown> }>;
       feedProgress: null;
       restoration: { status: 'partial'; supportedDomains: string[]; missingDomains: string[] };
       preferences: {
@@ -198,8 +199,8 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
     { itemKey: 'egg_4', quantityUnits: 2, payload: { source: 'test' } },
   ]);
   assert.deepEqual(payload.coreState.sections, {
-    eggs: { stateVersion: 1, data: canonicalSections.eggs },
-    stats: { stateVersion: 2, data: canonicalSections.stats },
+    eggs: { stateVersion: 1, schemaVersion: 1, data: canonicalSections.eggs },
+    stats: { stateVersion: 2, schemaVersion: 1, data: canonicalSections.stats },
   });
   assert.equal(payload.coreState.feedProgress, null);
   assert.deepEqual(payload.coreState.preferences, {
@@ -222,6 +223,26 @@ test('core state fails closed when an owned D1 section is partial or malformed',
     `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
      VALUES (?, 'stats', 1, '{"totalFeeds":11,"hearts":388}')`,
   ).run(owner.playerId);
+
+  const response = await worker.fetch(new Request(`${URL}/api/player/core-state`, {
+    headers: { cookie: `${COOKIE_NAME}=${owner.cookie}` },
+  }), env);
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { ok: false, error: 'state_corrupt' });
+  db.close();
+});
+
+test('core state fails closed when a section schema version is unsupported', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const owner = await createPlayer(env, 918270014);
+  const stats = splitGameState(createInitialGameState()).stats;
+  db.prepare(
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+     VALUES (?, 'stats', 1, ?)`,
+  ).run(owner.playerId, JSON.stringify(stats));
+  db.prepare("UPDATE player_state_sections SET schema_version = 7 WHERE player_id = ? AND section_key = 'stats'")
+    .run(owner.playerId);
 
   const response = await worker.fetch(new Request(`${URL}/api/player/core-state`, {
     headers: { cookie: `${COOKIE_NAME}=${owner.cookie}` },
@@ -330,6 +351,32 @@ test('feed intent debits D1 once, advances the owned dragon, and replays an iden
   assert.deepEqual(restored.coreState.feedProgress, {
     progressVersion: 1, totalFeeds: 1, hearts: 308, battlePassXp: 3,
   });
+  db.close();
+});
+
+test('feed intent rejects unsupported section schemas without writing player data', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const owner = await createPlayer(env, 918270025);
+  const dragonId = String(db.prepare(
+    'SELECT id FROM player_dragons WHERE player_id = ? ORDER BY slot_index LIMIT 1',
+  ).get(owner.playerId)?.id);
+  const stats = splitGameState(createInitialGameState()).stats;
+  db.prepare(
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+     VALUES (?, 'stats', 1, ?)`,
+  ).run(owner.playerId, JSON.stringify(stats));
+  db.prepare("UPDATE player_state_sections SET schema_version = 8 WHERE player_id = ? AND section_key = 'stats'")
+    .run(owner.playerId);
+
+  const response = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-unsupported-schema-0001', expectedStateVersion: 0, dragonId,
+  });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { ok: false, error: 'invalid_dragon_state' });
+  assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 480);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?')
+    .get(owner.playerId, 'feed-unsupported-schema-0001')?.count, 0);
   db.close();
 });
 

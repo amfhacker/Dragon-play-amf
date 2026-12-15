@@ -1,10 +1,11 @@
 import type { D1Database } from './types.ts';
-import { PLAYER_STATE_SECTIONS, type PlayerStateSection } from './playerSections.ts';
+import { PLAYER_SECTION_SCHEMA_VERSION, PLAYER_STATE_SECTIONS, type PlayerStateSection } from './playerSections.ts';
 import { describeGameStateReadiness, type GameStateReadiness } from './gameStateReadiness.ts';
 import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
 
 export interface PlayerCoreStateSection {
   stateVersion: number;
+  schemaVersion: number;
   data: unknown;
 }
 
@@ -90,11 +91,13 @@ function parseSections(serialized: string): Partial<Record<PlayerStateSection, P
       typeof section.sectionKey !== 'string' ||
       !(PLAYER_STATE_SECTIONS as readonly string[]).includes(section.sectionKey) ||
       !Number.isSafeInteger(section.stateVersion) || Number(section.stateVersion) < 1 ||
+      section.schemaVersion !== PLAYER_SECTION_SCHEMA_VERSION ||
       !section.data || typeof section.data !== 'object' || Array.isArray(section.data)
     ) throw new Error('PLAYER_CORE_STATE_CORRUPT');
     if (!isCanonicalPlayerSection(section.sectionKey, section.data)) throw new Error('PLAYER_CORE_STATE_CORRUPT');
     result[section.sectionKey as PlayerStateSection] = {
       stateVersion: Number(section.stateVersion),
+      schemaVersion: PLAYER_SECTION_SCHEMA_VERSION,
       data: section.data,
     };
   }
@@ -193,10 +196,11 @@ export async function readPlayerCoreState(
               SELECT json_group_array(json_object(
                 'sectionKey', s.section_key,
                 'stateVersion', s.state_version,
+                'schemaVersion', s.schema_version,
                 'data', json(s.data_json)
               ))
                 FROM (
-                  SELECT section_key, state_version, data_json
+                  SELECT section_key, state_version, schema_version, data_json
                     FROM player_state_sections
                    WHERE player_id = p.id
                    ORDER BY section_key

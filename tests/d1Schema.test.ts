@@ -17,7 +17,8 @@ const legacyMigration = [
 ].join('\n');
 const notificationMigration = readFileSync(join(root, 'migrations/d1/0003_player_notification_preferences.sql'), 'utf8');
 const feedProgressMigration = readFileSync(join(root, 'migrations/d1/0004_player_feed_progress.sql'), 'utf8');
-const migration = [legacyMigration, notificationMigration, feedProgressMigration].join('\n');
+const sectionSchemaMigration = readFileSync(join(root, 'migrations/d1/0005_player_state_section_schema_version.sql'), 'utf8');
+const migration = [legacyMigration, notificationMigration, feedProgressMigration, sectionSchemaMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -172,6 +173,30 @@ test('feed progress migration is additive and leaves existing section rows uncha
   assert.equal(saved.state_version, 1);
   assert.deepEqual(JSON.parse(saved.data_json), profile);
   assert.equal(count(db, 'player_feed_progress'), 0);
+  db.close();
+});
+
+test('section schema migration assigns version 1 without changing existing payloads', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec(legacyMigration);
+  db.exec(notificationMigration);
+  db.exec(feedProgressMigration);
+  addPlayer(db);
+  const profile = canonicalProfileSection();
+  db.prepare(
+    `INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+     VALUES ('player-1', 'profile', 7, ?)`,
+  ).run(JSON.stringify(profile));
+
+  db.exec(sectionSchemaMigration);
+  const saved = db.prepare(
+    `SELECT state_version, schema_version, data_json FROM player_state_sections
+      WHERE player_id = 'player-1' AND section_key = 'profile' LIMIT 1`,
+  ).get() as { state_version: number; schema_version: number; data_json: string };
+  assert.equal(saved.state_version, 7);
+  assert.equal(saved.schema_version, 1);
+  assert.deepEqual(JSON.parse(saved.data_json), profile);
   db.close();
 });
 
@@ -358,9 +383,14 @@ test('section repository persists only canonical sections and detects stale vers
   const section = await findPlayerSection(d1, 'player-1', 'profile');
   const settingsSection = await findPlayerSection(d1, 'player-1', 'settings');
   assert.equal(section?.state_version, 2);
+  assert.equal(section?.schema_version, 1);
   assert.deepEqual(JSON.parse(section?.data_json ?? '{}'), updatedProfile);
   assert.equal(settingsSection?.state_version, 1);
   assert.deepEqual(JSON.parse(settingsSection?.data_json ?? '{}'), settings);
+  db.prepare("UPDATE player_state_sections SET schema_version = 7 WHERE player_id = 'player-1' AND section_key = 'profile'").run();
+  assert.equal(await savePlayerSection(d1, {
+    playerId: 'player-1', section: 'profile', expectedVersion: 2, data: profile,
+  }), false);
   assert.equal(count(db, 'player_state_sections'), 2);
   db.close();
 });

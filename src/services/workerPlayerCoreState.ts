@@ -24,6 +24,7 @@ export interface PlayerCoreStateSnapshot {
   inventory: Array<Record<string, unknown>>;
   sections: Partial<Record<(typeof PLAYER_STATE_SECTION_KEYS)[number], {
     stateVersion: number;
+    schemaVersion: number;
     data: Record<string, unknown>;
   }>>;
   feedProgress?: {
@@ -106,9 +107,10 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
   const sections: PlayerCoreStateSnapshot['sections'] = {};
   for (const [key, rawSection] of Object.entries(value.sections)) {
     if (!(PLAYER_STATE_SECTION_KEYS as readonly string[]).includes(key) || !isRecord(rawSection) ||
-        !isSafeInteger(rawSection.stateVersion, 1) || !isRecord(rawSection.data)) return null;
+        !isSafeInteger(rawSection.stateVersion, 1) || rawSection.schemaVersion !== 1 || !isRecord(rawSection.data)) return null;
     sections[key as (typeof PLAYER_STATE_SECTION_KEYS)[number]] = {
       stateVersion: rawSection.stateVersion,
+      schemaVersion: rawSection.schemaVersion,
       data: rawSection.data,
     };
   }

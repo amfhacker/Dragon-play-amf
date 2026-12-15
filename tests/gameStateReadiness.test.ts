@@ -11,6 +11,7 @@ const allSectionNames = ['profile', 'eggs', 'content', 'market', 'alliance', 'co
 test('core-state cannot be promoted to a restorable GameState by client-like section snapshots', () => {
   const sections = Object.fromEntries(allSectionNames.map((sectionKey) => [sectionKey, {
     stateVersion: 1,
+    schemaVersion: 1,
     data: { arbitrary: true, wallet: { cornUnits: 999999 }, owned: ['forged-dragon'] },
   }]));
 

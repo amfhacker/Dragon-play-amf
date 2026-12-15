@@ -1,5 +1,6 @@
 import type { D1Database } from './types.ts';
 import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
+import { PLAYER_SECTION_SCHEMA_VERSION } from './playerSections.ts';
 
 const OPERATION_TYPE = 'dragon.feed.v1';
 const FEED_RESET_MS = 8 * 60 * 60 * 1000;
@@ -38,6 +39,7 @@ interface ReceiptRow {
 
 interface SectionRow {
   state_version: number;
+  schema_version: number;
   data_json: string;
 }
 
@@ -121,7 +123,7 @@ async function findReceipt(db: D1Database, playerId: string, operationId: string
 
 async function readSection(db: D1Database, playerId: string, section: 'stats' | 'competition'): Promise<SectionRow | null> {
   return db.prepare(
-    `SELECT state_version, data_json FROM player_state_sections
+    `SELECT state_version, schema_version, data_json FROM player_state_sections
       WHERE player_id = ? AND section_key = ? LIMIT 1`,
   ).bind(playerId, section).first<SectionRow>();
 }
@@ -219,8 +221,8 @@ export async function feedDragon(
   ]);
   const statsData = statsSection ? parseObject(statsSection.data_json) : null;
   const competitionData = competitionSection ? parseObject(competitionSection.data_json) : null;
-  if ((statsSection && (!statsData || !isCanonicalPlayerSection('stats', statsData))) ||
-      (competitionSection && (!competitionData || !isCanonicalPlayerSection('competition', competitionData)))) {
+  if ((statsSection && (statsSection.schema_version !== PLAYER_SECTION_SCHEMA_VERSION || !statsData || !isCanonicalPlayerSection('stats', statsData))) ||
+      (competitionSection && (competitionSection.schema_version !== PLAYER_SECTION_SCHEMA_VERSION || !competitionData || !isCanonicalPlayerSection('competition', competitionData)))) {
     return { kind: 'invalid_dragon_state' };
   }
   const statsSnapshot = statsData?.stats as Record<string, unknown> | undefined;
@@ -327,6 +329,8 @@ export async function feedDragon(
   const noReceiptBinds = [input.playerId, input.operationId] as const;
   const statsVersion = statsSection?.state_version ?? 0;
   const competitionVersion = competitionSection?.state_version ?? 0;
+  const statsSchemaVersion = statsSection?.schema_version ?? 0;
+  const competitionSchemaVersion = competitionSection?.schema_version ?? 0;
 
   const results = await db.batch([
     db.prepare(
@@ -341,16 +345,16 @@ export async function feedDragon(
           AND ((? = 0 AND NOT EXISTS (
                  SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'stats'
                )) OR EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'stats' AND state_version = ?
+                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'stats' AND state_version = ? AND schema_version = ?
                ))
           AND ((? = 0 AND NOT EXISTS (
                  SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'competition'
                )) OR EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'competition' AND state_version = ?
+                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'competition' AND state_version = ? AND schema_version = ?
                ))`,
     ).bind(input.operationId, payloadHash, input.playerId, input.expectedStateVersion,
-      statsVersion, input.playerId, input.playerId, statsVersion,
-      competitionVersion, input.playerId, input.playerId, competitionVersion),
+      statsVersion, input.playerId, input.playerId, statsVersion, statsSchemaVersion,
+      competitionVersion, input.playerId, input.playerId, competitionVersion, competitionSchemaVersion),
     db.prepare(
       `UPDATE player_wallets SET corn_units = corn_units - ?,
               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -373,16 +377,16 @@ export async function feedDragon(
       battlePassXp + battlePassXpGain, ...markerBinds, ...noReceiptBinds, progressVersion),
     db.prepare(
       `UPDATE player_state_sections
-          SET state_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE player_id = ? AND section_key = 'stats' AND state_version = ?
+          SET state_version = ?, schema_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE player_id = ? AND section_key = 'stats' AND state_version = ? AND schema_version = ?
           AND ${marker} AND ${noReceipt}`,
-    ).bind(statsVersion + 1, JSON.stringify(nextStatsData), input.playerId, statsVersion, ...markerBinds, ...noReceiptBinds),
+    ).bind(statsVersion + 1, statsSchemaVersion, JSON.stringify(nextStatsData), input.playerId, statsVersion, statsSchemaVersion, ...markerBinds, ...noReceiptBinds),
     db.prepare(
       `UPDATE player_state_sections
-          SET state_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE player_id = ? AND section_key = 'competition' AND state_version = ?
+          SET state_version = ?, schema_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE player_id = ? AND section_key = 'competition' AND state_version = ? AND schema_version = ?
           AND ${marker} AND ${noReceipt}`,
-    ).bind(competitionVersion + 1, JSON.stringify(nextCompetitionData), input.playerId, competitionVersion, ...markerBinds, ...noReceiptBinds),
+    ).bind(competitionVersion + 1, competitionSchemaVersion, JSON.stringify(nextCompetitionData), input.playerId, competitionVersion, competitionSchemaVersion, ...markerBinds, ...noReceiptBinds),
     db.prepare(
       `INSERT INTO wallet_ledger
          (player_id, currency_code, amount_units, balance_after_units, operation_id, reason, reference_type, reference_id)
