@@ -27,6 +27,13 @@ function response(coreState: unknown, status = 200): Response {
   });
 }
 
+const COMPLETE_RESTORE_DOMAINS = [
+  'player-profile', 'wallet', 'owned-dragons', 'inventory', 'display-preferences',
+  'versioned-json-sections', 'complete-egg-board-and-breeding-storage',
+  'dragon-customization-vault-storage', 'server-authoritative-claims-and-progression',
+  'market-and-escrow-domain-storage', 'alliance-and-competition-domain-storage',
+];
+
 test('core-state client uses same-origin GET and fails closed on incomplete ready coverage', async () => {
   let request: { input: RequestInfo | URL; init?: RequestInit } | undefined;
   const result = await readReadyPlayerCoreState(async (input, init) => {
@@ -45,14 +52,8 @@ test('core-state client uses same-origin GET and fails closed on incomplete read
 });
 
 test('core-state client reports missing canonical section fields even when server says ready', async () => {
-  const supportedDomains = [
-    'player-profile', 'wallet', 'owned-dragons', 'inventory', 'display-preferences',
-    'versioned-json-sections', 'complete-egg-board-and-breeding-storage',
-    'dragon-customization-vault-storage', 'server-authoritative-claims-and-progression',
-    'market-and-escrow-domain-storage', 'alliance-and-competition-domain-storage',
-  ];
   const result = await readReadyPlayerCoreState(async () => response(snapshot({
-    restoration: { status: 'ready', supportedDomains, missingDomains: [] },
+    restoration: { status: 'ready', supportedDomains: COMPLETE_RESTORE_DOMAINS, missingDomains: [] },
     sections: { profile: { stateVersion: 1, schemaVersion: 1, data: { username: 'Test' } } },
   })));
 
@@ -60,6 +61,25 @@ test('core-state client reports missing canonical section fields even when serve
   if (result.kind === 'partial') {
     assert.ok(result.missingDomains.includes('section:profile.activeDuckIndex'));
     assert.ok(result.missingDomains.includes('section:eggs'));
+  }
+});
+
+test('core-state coverage does not require optional section fields to be stored', async () => {
+  const result = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: { status: 'ready', supportedDomains: COMPLETE_RESTORE_DOMAINS, missingDomains: [] },
+    sections: {
+      profile: {
+        stateVersion: 1, schemaVersion: 1,
+        data: { username: 'Test', activeDuckIndex: 0, unlockedSlots: 3, weekendEventIndex: 0 },
+      },
+      settings: { stateVersion: 1, schemaVersion: 1, data: { muted: false } },
+    },
+  })));
+
+  assert.equal(result.kind, 'partial');
+  if (result.kind === 'partial') {
+    assert.ok(!result.missingDomains.includes('section:profile.weekendEventEndsAt'));
+    assert.ok(!result.missingDomains.includes('section:settings.hapticsEnabled'));
   }
 });
 

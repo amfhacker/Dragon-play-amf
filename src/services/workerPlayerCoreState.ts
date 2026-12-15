@@ -24,8 +24,8 @@ const REQUIRED_RESTORATION_DOMAINS = [
 ] as const;
 
 const REQUIRED_SECTION_FIELDS: Record<(typeof PLAYER_STATE_SECTION_KEYS)[number], readonly string[]> = {
-  profile: ['username', 'activeDuckIndex', 'unlockedSlots', 'weekendEventIndex', 'weekendEventEndsAt'],
-  eggs: ['breedingEggs', 'luckyBreedingEggs', 'grid', 'eggQueue'],
+  profile: ['username', 'activeDuckIndex', 'unlockedSlots', 'weekendEventIndex'],
+  eggs: ['luckyBreedingEggs', 'grid', 'eggQueue'],
   content: [
     'godOrders', 'godCards', 'claimedDailyLevelRewards', 'claimedChallengeRewards', 'claimedAchievements',
     'claimedSocials', 'claimedHeartMilestones', 'claimedTreasureSteps', 'claimedHonorPacks', 'usedPromoCodes',
@@ -35,7 +35,7 @@ const REQUIRED_SECTION_FIELDS: Record<(typeof PLAYER_STATE_SECTION_KEYS)[number]
   alliance: ['pack'],
   competition: ['tournament', 'league', 'battlePass'],
   stats: ['treasury', 'dailyTasks', 'stats', 'activeBuffs'],
-  settings: ['notificationPrefs', 'muted', 'hapticsEnabled', 'dragonMotionEnabled'],
+  settings: ['muted'],
 };
 
 export interface PlayerCoreStateSnapshot {
