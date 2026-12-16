@@ -32,6 +32,7 @@ const COMPLETE_RESTORE_DOMAINS = [
   'versioned-json-sections', 'complete-egg-board-and-breeding-storage',
   'dragon-customization-vault-storage', 'server-authoritative-claims-and-progression',
   'market-and-escrow-domain-storage', 'alliance-and-competition-domain-storage',
+  'react-game-state-round-trip-adapter',
 ];
 
 test('core-state client uses same-origin GET and fails closed on incomplete ready coverage', async () => {
@@ -62,6 +63,20 @@ test('core-state client reports missing canonical section fields even when serve
     assert.ok(result.missingDomains.includes('section:profile.activeDuckIndex'));
     assert.ok(result.missingDomains.includes('section:eggs'));
   }
+});
+
+test('core-state client requires the React round-trip capability before accepting ready', async () => {
+  const result = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: {
+      status: 'ready',
+      supportedDomains: COMPLETE_RESTORE_DOMAINS.filter((domain) => domain !== 'react-game-state-round-trip-adapter'),
+      missingDomains: [],
+    },
+    sections: {},
+  })));
+
+  assert.equal(result.kind, 'partial');
+  if (result.kind === 'partial') assert.ok(result.missingDomains.includes('react-game-state-round-trip-adapter'));
 });
 
 test('core-state coverage does not require optional section fields to be stored', async () => {

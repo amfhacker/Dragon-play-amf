@@ -21,6 +21,7 @@ const REQUIRED_RESTORATION_DOMAINS = [
   'server-authoritative-claims-and-progression',
   'market-and-escrow-domain-storage',
   'alliance-and-competition-domain-storage',
+  'react-game-state-round-trip-adapter',
 ] as const;
 
 const REQUIRED_SECTION_FIELDS: Record<(typeof PLAYER_STATE_SECTION_KEYS)[number], readonly string[]> = {
