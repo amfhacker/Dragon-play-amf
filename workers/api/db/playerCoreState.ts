@@ -179,15 +179,16 @@ export async function readPlayerCoreState(
                 'gear', d.gear, 'aura', d.aura, 'skillLevel', d.skill_level,
                 'trainingLevel', d.training_level, 'powerRating', d.power_rating,
                 'collectionKind', d.collection_kind,
+                'collectionPosition', d.collection_position,
                 'slotIndex', d.slot_index, 'payload', json(d.payload_json)
               ))
                 FROM (
                   SELECT id, name, skin, rarity, level, custom_level, size_tier,
                          gear, aura, skill_level, training_level, power_rating, collection_kind,
-                         slot_index, payload_json
+                         collection_position, slot_index, payload_json
                     FROM player_dragons
                    WHERE player_id = p.id
-                   ORDER BY slot_index, id
+                   ORDER BY collection_kind, collection_position, id
                 ) AS d
             ), '[]') AS dragons_json,
             COALESCE((

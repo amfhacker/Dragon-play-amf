@@ -11,6 +11,7 @@ const root = join(import.meta.dirname, '..');
 const migration = [
   readFileSync(join(root, 'migrations/d1/0001_core.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0006_player_dragon_collection_kind.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0007_player_dragon_collection_position.sql'), 'utf8'),
 ].join('\n');
 const BOT_TOKEN = 'test-bot-token-never-a-real-secret';
 const URL = 'https://example.test';

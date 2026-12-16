@@ -39,7 +39,11 @@ function payloadFor(duck: Duck): Record<string, unknown> {
   };
 }
 
-function rowFor(duck: Duck, collectionKind: 'ROSTER' | 'CUSTOMIZED_VAULT' = 'ROSTER') {
+function rowFor(
+  duck: Duck,
+  collectionKind: 'ROSTER' | 'CUSTOMIZED_VAULT' = 'ROSTER',
+  collectionPosition = 0,
+) {
   return {
     id: duck.id,
     name: duck.name,
@@ -54,6 +58,7 @@ function rowFor(duck: Duck, collectionKind: 'ROSTER' | 'CUSTOMIZED_VAULT' = 'ROS
     trainingLevel: duck.trainingLevel ?? 0,
     powerRating: duck.powerRating,
     collectionKind,
+    collectionPosition,
     slotIndex: collectionKind === 'CUSTOMIZED_VAULT' ? null : duck.slotIndex,
     payload: payloadFor(duck),
   };
@@ -78,7 +83,7 @@ function fixture() {
     stateVersion: 17,
     profile: { username: 'telegram-handle', firstName: 'Fixture' },
     wallet: { cornUnits: 913, starsUnits: 31, amfCents: 401, allianceCoinUnits: 9, medalUnits: 23 },
-    dragons: source.ducks.map((duck) => rowFor(duck)),
+    dragons: source.ducks.map((duck, index) => rowFor(duck, 'ROSTER', index)),
     inventory: [],
     sections: Object.fromEntries(Object.entries(sections).map(([key, data]) => [key, {
       stateVersion: 1,
@@ -111,7 +116,7 @@ test('adapter reconstructs a non-default synthetic snapshot and preserves all pe
   assert.equal(result.state.stars, 31);
   assert.equal(result.state.AMF, 4.01);
   assert.equal(result.state.username, 'RESTORE_FIXTURE_PLAYER');
-  assert.deepEqual(result.state.ducks.map((duck) => rowFor(duck)), snapshot.dragons);
+  assert.deepEqual(result.state.ducks.map((duck, index) => rowFor(duck, 'ROSTER', index)), snapshot.dragons);
   assert.deepEqual(result.state.customizedVault, []);
   assert.deepEqual(splitGameState(result.state), splitGameState(source));
   assert.deepEqual(result.state.wallet, { connected: false, address: '' });
@@ -123,7 +128,7 @@ test('adapter separates customized vault rows from roster by collectionKind', ()
   const vaultDragon = { ...createInitialGameState().ducks[0], id: 'vault-dragon', customLevel: 10, slotIndex: null };
   const changed = {
     ...snapshot,
-    dragons: [...snapshot.dragons, rowFor(vaultDragon, 'CUSTOMIZED_VAULT')],
+    dragons: [...snapshot.dragons, rowFor(vaultDragon, 'CUSTOMIZED_VAULT', 0)],
   } as PlayerCoreStateSnapshot;
   const result = restore(changed);
 
@@ -133,6 +138,33 @@ test('adapter separates customized vault rows from roster by collectionKind', ()
     assert.equal(result.state.customizedVault?.length, 1);
     assert.equal(result.state.customizedVault?.[0]?.id, 'vault-dragon');
   }
+});
+
+test('adapter restores roster order from collectionPosition, independent of DTO row order', () => {
+  const { snapshot } = fixture();
+  const shuffled = { ...snapshot, dragons: [...snapshot.dragons].reverse() } as PlayerCoreStateSnapshot;
+  const result = restore(shuffled);
+
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.deepEqual(result.state.ducks.map((dragon) => dragon.id), snapshot.dragons.map((dragon) => dragon.id));
+  }
+});
+
+test('adapter keeps unpositioned legacy collections partial and rejects duplicate positions', () => {
+  const { snapshot } = fixture();
+  const legacyRows = snapshot.dragons.map(({ collectionPosition: _position, ...dragon }) => dragon);
+  const legacy = { ...snapshot, dragons: legacyRows } as PlayerCoreStateSnapshot;
+  assert.deepEqual(restore(legacy), {
+    kind: 'partial',
+    missingDomains: ['dragon-roster-order-not-persisted'],
+  });
+
+  const duplicate = {
+    ...snapshot,
+    dragons: [snapshot.dragons[0], { ...snapshot.dragons[1], collectionPosition: snapshot.dragons[0].collectionPosition }, ...snapshot.dragons.slice(2)],
+  } as PlayerCoreStateSnapshot;
+  assert.deepEqual(restore(duplicate), { kind: 'invalid', reason: 'duplicate-dragon-collection-position' });
 });
 
 test('adapter refuses partial snapshots and missing canonical sections without producing a base state', () => {

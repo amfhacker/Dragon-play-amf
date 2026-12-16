@@ -16,6 +16,7 @@ const migration = [
   readFileSync(join(root, 'migrations/d1/0004_player_feed_progress.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0005_player_state_section_schema_version.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0006_player_dragon_collection_kind.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0007_player_dragon_collection_position.sql'), 'utf8'),
 ].join('\n');
 const BOT_TOKEN = 'test-bot-token-never-a-real-secret';
 const URL = 'https://example.test';
@@ -165,7 +166,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
       stateVersion: number;
       profile: { username: string | null };
       wallet: { cornUnits: number; amfCents: number };
-      dragons: Array<{ id: string; level: number; collectionKind: string; payload: { feedsRequired: number } }>;
+      dragons: Array<{ id: string; level: number; collectionKind: string; collectionPosition: number | null; payload: { feedsRequired: number } }>;
       inventory: Array<{ itemKey: string; quantityUnits: number; payload: { source: string } }>;
       sections: Record<string, { stateVersion: number; schemaVersion: number; data: Record<string, unknown> }>;
       feedProgress: null;
@@ -189,6 +190,7 @@ test('core state reads wallet, dragons, inventory, and preferences from the auth
   });
   assert.deepEqual(payload.coreState.dragons.map((dragon) => dragon.level), [1, 2, 3]);
   assert.ok(payload.coreState.dragons.every((dragon) => dragon.collectionKind === 'ROSTER'));
+  assert.deepEqual(payload.coreState.dragons.map((dragon) => dragon.collectionPosition), [0, 1, 2]);
   assert.ok(payload.coreState.dragons.every((dragon) => dragon.payload.feedsRequired > 0));
   assert.ok(payload.coreState.dragons.every((dragon) => Boolean(
     db.prepare('SELECT 1 FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1')
@@ -518,8 +520,11 @@ test('feed intent rejects vault and unclassified dragons without economic or pro
       'SELECT id FROM player_dragons WHERE player_id = ? AND slot_index = 0 LIMIT 1',
     ).get(owner.playerId)?.id);
     db.prepare(
-      'UPDATE player_dragons SET collection_kind = ?, slot_index = NULL WHERE player_id = ? AND id = ?',
-    ).run(collectionKind, owner.playerId, dragonId);
+      `UPDATE player_dragons
+          SET collection_kind = ?, slot_index = NULL,
+              collection_position = CASE WHEN ? = 'UNCLASSIFIED' THEN NULL ELSE collection_position END
+        WHERE player_id = ? AND id = ?`,
+    ).run(collectionKind, collectionKind, owner.playerId, dragonId);
 
     const response = await feedRequest(env, owner.cookie, {
       operationId, expectedStateVersion: 0, dragonId,

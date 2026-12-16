@@ -26,7 +26,7 @@ const GEARS = new Set<DuckGearId>(['none', 'crown', 'helmet', 'shades', 'wings']
 const AURAS = new Set<DuckAuraId>(['auto', 'gold', 'flame', 'emerald']);
 const DRAGON_KEYS = new Set([
   'id', 'name', 'skin', 'rarity', 'level', 'customLevel', 'sizeTier', 'gear', 'aura', 'skillLevel',
-  'trainingLevel', 'powerRating', 'collectionKind', 'slotIndex', 'payload',
+  'trainingLevel', 'powerRating', 'collectionKind', 'collectionPosition', 'slotIndex', 'payload',
 ]);
 const DRAGON_PAYLOAD_KEYS = new Set([
   'maxLevel', 'dmd', 'dmdStored', 'feedsProgress', 'feedsRequired', 'feedCost', 'feedClicksSinceReset',
@@ -74,7 +74,11 @@ function readSection(
   return section.data;
 }
 
-function parseDragon(value: RecordValue): { duck: Duck; collectionKind: 'ROSTER' | 'CUSTOMIZED_VAULT' } | null {
+function parseDragon(value: RecordValue): {
+  duck: Duck;
+  collectionKind: 'ROSTER' | 'CUSTOMIZED_VAULT';
+  collectionPosition: number;
+} | null {
   if (Object.keys(value).some((key) => !DRAGON_KEYS.has(key)) ||
       [...DRAGON_KEYS].some((key) => !hasOwn(value, key))) return null;
   const payload = value.payload;
@@ -92,6 +96,7 @@ function parseDragon(value: RecordValue): { duck: Duck; collectionKind: 'ROSTER'
     !safeInteger(value.skillLevel, 1) || !safeInteger(value.trainingLevel) ||
     !finiteNonNegative(value.powerRating) ||
     (value.collectionKind !== 'ROSTER' && value.collectionKind !== 'CUSTOMIZED_VAULT') ||
+    !safeInteger(value.collectionPosition) ||
     (value.collectionKind === 'ROSTER' && value.customLevel === 10) ||
     (value.collectionKind === 'CUSTOMIZED_VAULT' && value.customLevel !== 10) ||
     !(value.slotIndex === null || safeInteger(value.slotIndex, 0) && value.slotIndex <= 7) ||
@@ -141,7 +146,7 @@ function parseDragon(value: RecordValue): { duck: Duck; collectionKind: 'ROSTER'
     powerRating: value.powerRating,
     unlockedAt: payload.unlockedAt,
   };
-  return { duck, collectionKind: value.collectionKind };
+  return { duck, collectionKind: value.collectionKind, collectionPosition: value.collectionPosition };
 }
 
 function settingsAgree(settings: RecordValue, snapshot: PlayerCoreStateSnapshot): boolean {
@@ -210,6 +215,20 @@ export function restoreGameStateFromCoreSnapshot(
   if (snapshot.dragons.some((dragon) => dragon.collectionKind === 'UNCLASSIFIED')) {
     return { kind: 'partial', missingDomains: ['dragon-collection-classification'] };
   }
+  const missingOrderDomains = new Set<string>();
+  for (const dragon of snapshot.dragons) {
+    if (!isRecord(dragon)) continue;
+    if (dragon.collectionKind === 'ROSTER' && (!hasOwn(dragon, 'collectionPosition') || dragon.collectionPosition === null)) {
+      missingOrderDomains.add('dragon-roster-order-not-persisted');
+    }
+    if (dragon.collectionKind === 'CUSTOMIZED_VAULT' &&
+        (!hasOwn(dragon, 'collectionPosition') || dragon.collectionPosition === null)) {
+      missingOrderDomains.add('dragon-vault-order-not-persisted');
+    }
+  }
+  if (missingOrderDomains.size > 0) {
+    return { kind: 'partial', missingDomains: [...missingOrderDomains].sort() };
+  }
 
   const profile = sections.profile as RecordValue;
   const eggs = sections.eggs as RecordValue;
@@ -243,10 +262,14 @@ export function restoreGameStateFromCoreSnapshot(
   if (parsedDragons.some((dragon) => dragon === null)) return { kind: 'invalid', reason: 'invalid-dragon-record' };
   const ids = new Set<string>();
   const slotIndices = new Set<number>();
+  const collectionPositions = new Set<string>();
   const decoded = parsedDragons as NonNullable<(typeof parsedDragons)[number]>[];
   for (const entry of decoded) {
     if (ids.has(entry.duck.id)) return { kind: 'invalid', reason: 'duplicate-dragon-id' };
     ids.add(entry.duck.id);
+    const collectionKey = `${entry.collectionKind}:${entry.collectionPosition}`;
+    if (collectionPositions.has(collectionKey)) return { kind: 'invalid', reason: 'duplicate-dragon-collection-position' };
+    collectionPositions.add(collectionKey);
     if (entry.collectionKind === 'ROSTER' && entry.duck.slotIndex !== null) {
       if (slotIndices.has(entry.duck.slotIndex)) return { kind: 'invalid', reason: 'duplicate-dragon-slot' };
       slotIndices.add(entry.duck.slotIndex);
@@ -256,33 +279,22 @@ export function restoreGameStateFromCoreSnapshot(
     }
   }
 
-  const roster = decoded.filter((entry) => entry.collectionKind === 'ROSTER').map((entry) => entry.duck);
-  const vault = decoded.filter((entry) => entry.collectionKind === 'CUSTOMIZED_VAULT').map((entry) => entry.duck);
+  const rosterEntries = decoded.filter((entry) => entry.collectionKind === 'ROSTER')
+    .sort((left, right) => left.collectionPosition - right.collectionPosition);
+  const vaultEntries = decoded.filter((entry) => entry.collectionKind === 'CUSTOMIZED_VAULT')
+    .sort((left, right) => left.collectionPosition - right.collectionPosition);
+  const roster = rosterEntries.map((entry) => entry.duck);
+  const vault = vaultEntries.map((entry) => entry.duck);
   const unlockedSlots = profile.unlockedSlots as number;
   if (roster.some((duck) => duck.slotIndex !== null && duck.slotIndex >= unlockedSlots)) {
     return { kind: 'invalid', reason: 'dragon-in-locked-slot' };
   }
-  const assigned = roster.filter((duck) => duck.slotIndex !== null)
-    .sort((left, right) => (left.slotIndex as number) - (right.slotIndex as number));
-  const reserves = roster.filter((duck) => duck.slotIndex === null)
-    .sort((left, right) => left.unlockedAt - right.unlockedAt || left.id.localeCompare(right.id));
-  const orderedVault = vault.sort((left, right) => left.unlockedAt - right.unlockedAt || left.id.localeCompare(right.id));
-  const orderedRoster = [...assigned, ...reserves];
+  const orderedRoster = roster;
+  const orderedVault = vault;
   const activeDuckIndex = profile.activeDuckIndex as number;
   if (!orderedRoster[activeDuckIndex] || orderedRoster[activeDuckIndex].slotIndex === null) {
     return { kind: 'invalid', reason: 'active-dragon-index-unresolved' };
   }
-  for (let i = 1; i < reserves.length; i += 1) {
-    if (reserves[i - 1].unlockedAt === reserves[i].unlockedAt) {
-      return { kind: 'partial', missingDomains: ['dragon-reserve-order-not-persisted'] };
-    }
-  }
-  for (let i = 1; i < orderedVault.length; i += 1) {
-    if (orderedVault[i - 1].unlockedAt === orderedVault[i].unlockedAt) {
-      return { kind: 'partial', missingDomains: ['dragon-vault-order-not-persisted'] };
-    }
-  }
-
   const state = {
     schemaVersion: 3,
     username: profile.username as string,

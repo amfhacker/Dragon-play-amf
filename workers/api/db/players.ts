@@ -166,12 +166,12 @@ export async function upsertVerifiedTelegramPlayer(
       return db.prepare(
         `INSERT INTO player_dragons
            (id, player_id, name, skin, rarity, level, custom_level, size_tier, gear, aura,
-            skill_level, training_level, power_rating, collection_kind, slot_index, payload_json)
-         SELECT ?, id, ?, ?, ?, ?, 0, 'NORMAL', 'none', 'auto', ?, 0, ?, 'ROSTER', ?, ?
+            skill_level, training_level, power_rating, collection_kind, collection_position, slot_index, payload_json)
+         SELECT ?, id, ?, ?, ?, ?, 0, 'NORMAL', 'none', 'auto', ?, 0, ?, 'ROSTER', ?, ?, ?
            FROM players WHERE id = ?`,
       ).bind(
         starterDragonIds[index], dragon.name, dragon.skin, dragon.rarity, dragon.level,
-        dragon.skillLevel, dragon.powerRating, dragon.slotIndex, payload, newPlayerId,
+        dragon.skillLevel, dragon.powerRating, index, dragon.slotIndex, payload, newPlayerId,
       );
     }),
     db.prepare(
