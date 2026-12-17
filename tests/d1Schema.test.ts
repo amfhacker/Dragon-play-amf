@@ -518,6 +518,14 @@ test('actual local D1 core-state reader remains fail-closed through React DTO an
     firstName: 'Local Integration Fixture',
   });
 
+  const sections = splitGameState(createInitialGameState());
+  const sectionKeys = ['profile', 'eggs', 'content', 'market', 'alliance', 'competition', 'stats', 'settings'] as const;
+  for (const section of sectionKeys) {
+    assert.equal(await savePlayerSection(d1, {
+      playerId: 'integration-player', section, expectedVersion: 0, data: sections[section],
+    }), true);
+  }
+
   const countsBefore = {
     players: count(db, 'players'),
     wallets: count(db, 'player_wallets'),
@@ -528,7 +536,8 @@ test('actual local D1 core-state reader remains fail-closed through React DTO an
   const snapshot = await readPlayerCoreState(d1, 'integration-player');
   assert.ok(snapshot);
   assert.equal(snapshot.restoration.status, 'partial');
-  assert.equal(snapshot.sections.eggs, undefined);
+  assert.deepEqual(Object.keys(snapshot.sections).sort(), [...sectionKeys].sort());
+  assert.ok(snapshot.restoration.missingDomains.includes('react-game-state-round-trip-adapter'));
 
   const readResult = await readReadyPlayerCoreState(async () => new Response(JSON.stringify({
     ok: true,
