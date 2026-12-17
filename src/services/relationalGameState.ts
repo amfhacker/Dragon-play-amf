@@ -1,4 +1,5 @@
 import type { Duck, GameState } from '../types/game.ts';
+import { collectGameInventoryQuantities } from './gameInventory.ts';
 
 export interface RelationalWalletRow {
   player_id: string;
@@ -40,11 +41,6 @@ export interface RelationalGameRows {
   inventory: RelationalInventoryRow[];
 }
 
-function increment(items: Map<string, number>, itemKey: string, quantity = 1): void {
-  if (quantity <= 0) return;
-  items.set(itemKey, (items.get(itemKey) ?? 0) + quantity);
-}
-
 function toDragonRow(playerId: string, dragon: Duck): RelationalDragonRow {
   return {
     id: dragon.id,
@@ -66,18 +62,7 @@ function toDragonRow(playerId: string, dragon: Duck): RelationalDragonRow {
 }
 
 export function buildRelationalGameRows(playerId: string, state: GameState): RelationalGameRows {
-  const itemQuantities = new Map<string, number>();
-
-  for (const cell of state.grid) {
-    if (cell.item) increment(itemQuantities, cell.item);
-  }
-  for (const item of state.eggQueue) increment(itemQuantities, item);
-  increment(itemQuantities, 'breeding_eggs', state.breedingEggs ?? 0);
-  increment(itemQuantities, 'auto_merge_boosters', state.stats.autoMergeBoosters);
-  increment(itemQuantities, 'hammer_boosters', state.stats.hammerBoosters);
-  increment(itemQuantities, 'breed_speedup_6h', state.stats.breedSpeedup6h ?? 0);
-  increment(itemQuantities, 'breed_speedup_12h', state.stats.breedSpeedup12h ?? 0);
-  increment(itemQuantities, 'breed_speedup_24h', state.stats.breedSpeedup24h ?? 0);
+  const itemQuantities = collectGameInventoryQuantities(state);
 
   return {
     wallet: {

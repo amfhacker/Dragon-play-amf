@@ -1,6 +1,7 @@
 import type { GameState, Duck, DragonSize, DuckGearId, DuckAuraId, DuckSkinId, Rarity } from '../types/game.ts';
 import type { PlayerCoreStateSnapshot } from './workerPlayerCoreState.ts';
 import { isCanonicalPlayerSection } from '../../workers/api/db/playerSectionSchemas.ts';
+import { collectGameInventoryQuantities } from './gameInventory.ts';
 
 const SECTION_KEYS = [
   'profile', 'eggs', 'content', 'market', 'alliance', 'competition', 'stats', 'settings',
@@ -164,6 +165,34 @@ function settingsAgree(settings: RecordValue, snapshot: PlayerCoreStateSnapshot)
   return true;
 }
 
+function validateInventory(snapshotInventory: Array<Record<string, unknown>>, state: GameState): GameStateRestoreResult | null {
+  const expected = collectGameInventoryQuantities(state);
+  const actual = new Map<string, number>();
+  for (const item of snapshotInventory) {
+    const keys = Object.keys(item);
+    if (keys.length !== 3 || !hasOwn(item, 'itemKey') || !hasOwn(item, 'quantityUnits') || !hasOwn(item, 'payload') ||
+        typeof item.itemKey !== 'string' || item.itemKey.length === 0 || item.itemKey.length > 120 ||
+        !safeInteger(item.quantityUnits, 1) || !isRecord(item.payload)) {
+      return { kind: 'invalid', reason: 'malformed-inventory-record' };
+    }
+    if (actual.has(item.itemKey)) return { kind: 'invalid', reason: 'duplicate-inventory-item-key' };
+    if (Object.keys(item.payload).length > 0) {
+      return { kind: 'partial', missingDomains: ['inventory-payload-game-state-mapping'] };
+    }
+    if (!expected.has(item.itemKey)) {
+      return { kind: 'partial', missingDomains: ['inventory-item-game-state-mapping'] };
+    }
+    if (expected.get(item.itemKey) !== item.quantityUnits) {
+      return { kind: 'invalid', reason: 'inventory-game-state-conflict' };
+    }
+    actual.set(item.itemKey, item.quantityUnits);
+  }
+  if ([...expected.keys()].some((itemKey) => !actual.has(itemKey))) {
+    return { kind: 'partial', missingDomains: ['inventory-game-state-records'] };
+  }
+  return null;
+}
+
 /**
  * Rebuilds the persistent GameState only from a server-declared complete snapshot.
  * It never merges into createInitialGameState() or fills missing gameplay fields locally.
@@ -209,9 +238,6 @@ export function restoreGameStateFromCoreSnapshot(
   const missingSections = SECTION_KEYS.filter((key) => sections[key] === null).map((key) => `section:${key}`);
   if (missingSections.length > 0) return { kind: 'partial', missingDomains: missingSections };
 
-  if (snapshot.inventory.length > 0) {
-    return { kind: 'partial', missingDomains: ['inventory-game-state-mapping'] };
-  }
   if (snapshot.dragons.some((dragon) => dragon.collectionKind === 'UNCLASSIFIED')) {
     return { kind: 'partial', missingDomains: ['dragon-collection-classification'] };
   }
@@ -320,6 +346,9 @@ export function restoreGameStateFromCoreSnapshot(
     wallet: { connected: false, address: '' },
     lastSavedAt: 0,
   } as unknown as GameState;
+
+  const inventoryResult = validateInventory(snapshot.inventory, state);
+  if (inventoryResult) return inventoryResult;
 
   return { kind: 'ready', state };
 }

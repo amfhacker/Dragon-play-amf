@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createInitialGameState } from '../src/data/gameData.ts';
 import type { Duck, GameState } from '../src/types/game.ts';
+import { collectGameInventoryQuantities } from '../src/services/gameInventory.ts';
 import { splitGameState } from '../src/services/relationalStateSections.ts';
 import {
   restoreGameStateFromCoreSnapshot,
@@ -84,7 +85,11 @@ function fixture() {
     profile: { username: 'telegram-handle', firstName: 'Fixture' },
     wallet: { cornUnits: 913, starsUnits: 31, amfCents: 401, allianceCoinUnits: 9, medalUnits: 23 },
     dragons: source.ducks.map((duck, index) => rowFor(duck, 'ROSTER', index)),
-    inventory: [],
+    inventory: [...collectGameInventoryQuantities(source)].map(([itemKey, quantityUnits]) => ({
+      itemKey,
+      quantityUnits,
+      payload: {},
+    })),
     sections: Object.fromEntries(Object.entries(sections).map(([key, data]) => [key, {
       stateVersion: 1,
       schemaVersion: 1,
@@ -199,14 +204,43 @@ test('adapter refuses ready when the server omits the React round-trip capabilit
 
 test('adapter refuses inventory it cannot represent in GameState and unclassified dragons', () => {
   const { snapshot } = fixture();
-  const inventory = { ...snapshot, inventory: [{ itemKey: 'egg_1', quantityUnits: 1, payload: {} }] } as PlayerCoreStateSnapshot;
+  const inventory = { ...snapshot, inventory: [{ itemKey: 'mystery_inventory_item', quantityUnits: 1, payload: {} }] } as PlayerCoreStateSnapshot;
   const unclassified = {
     ...snapshot,
     dragons: [{ ...snapshot.dragons[0], collectionKind: 'UNCLASSIFIED' }],
   } as PlayerCoreStateSnapshot;
 
-  assert.deepEqual(restore(inventory), { kind: 'partial', missingDomains: ['inventory-game-state-mapping'] });
+  assert.deepEqual(restore(inventory), { kind: 'partial', missingDomains: ['inventory-item-game-state-mapping'] });
   assert.deepEqual(restore(unclassified), { kind: 'partial', missingDomains: ['dragon-collection-classification'] });
+});
+
+test('adapter validates the canonical inventory count index without replacing grid or queue order', () => {
+  const { source, snapshot } = fixture();
+  const missing = { ...snapshot, inventory: snapshot.inventory.slice(1) } as PlayerCoreStateSnapshot;
+  const mismatch = {
+    ...snapshot,
+    inventory: snapshot.inventory.map((item, index) => index === 0 ? { ...item, quantityUnits: Number(item.quantityUnits) + 1 } : item),
+  } as PlayerCoreStateSnapshot;
+  const payload = {
+    ...snapshot,
+    inventory: snapshot.inventory.map((item, index) => index === 0 ? { ...item, payload: { custom: true } } : item),
+  } as PlayerCoreStateSnapshot;
+  const duplicate = {
+    ...snapshot,
+    inventory: [...snapshot.inventory, snapshot.inventory[0]],
+  } as PlayerCoreStateSnapshot;
+
+  assert.deepEqual(restore(missing), { kind: 'partial', missingDomains: ['inventory-game-state-records'] });
+  assert.deepEqual(restore(mismatch), { kind: 'invalid', reason: 'inventory-game-state-conflict' });
+  assert.deepEqual(restore(payload), { kind: 'partial', missingDomains: ['inventory-payload-game-state-mapping'] });
+  assert.deepEqual(restore(duplicate), { kind: 'invalid', reason: 'duplicate-inventory-item-key' });
+
+  const restored = restore(snapshot);
+  assert.equal(restored.kind, 'ready');
+  if (restored.kind === 'ready') {
+    assert.deepEqual(restored.state.grid, source.grid);
+    assert.deepEqual(restored.state.eggQueue, source.eggQueue);
+  }
 });
 
 test('adapter rejects incomplete dragon payloads, conflicting settings, and wallet-section balances', () => {
