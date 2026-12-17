@@ -8,7 +8,10 @@ import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSe
 import { isCanonicalEggsSection, isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
 import { createInitialGameState } from '../src/data/gameData.ts';
 import { splitGameState } from '../src/services/relationalStateSections.ts';
+import { readReadyPlayerCoreState } from '../src/services/workerPlayerCoreState.ts';
+import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdapter.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
+import { readPlayerCoreState } from '../workers/api/db/playerCoreState.ts';
 
 const root = join(import.meta.dirname, '..');
 const legacyMigration = [
@@ -503,5 +506,48 @@ test('canonical eggs section round-trips through local D1 and rejects malformed 
 
   assert.equal(count(db, 'player_state_sections'), 1);
   assert.deepEqual(JSON.parse((await findPlayerSection(d1, 'player-1', 'eggs'))?.data_json ?? '{}'), eggs);
+  db.close();
+});
+
+test('actual local D1 core-state reader remains fail-closed through React DTO and restore adapter', async () => {
+  const db = createDb();
+  const d1 = createD1Adapter(db);
+  await createPlayerWithWallet(d1, {
+    id: 'integration-player',
+    telegramUserId: '9007199254740994',
+    firstName: 'Local Integration Fixture',
+  });
+
+  const countsBefore = {
+    players: count(db, 'players'),
+    wallets: count(db, 'player_wallets'),
+    dragons: count(db, 'player_dragons'),
+    ledger: count(db, 'wallet_ledger'),
+    receipts: count(db, 'operation_receipts'),
+  };
+  const snapshot = await readPlayerCoreState(d1, 'integration-player');
+  assert.ok(snapshot);
+  assert.equal(snapshot.restoration.status, 'partial');
+  assert.equal(snapshot.sections.eggs, undefined);
+
+  const readResult = await readReadyPlayerCoreState(async () => new Response(JSON.stringify({
+    ok: true,
+    coreState: snapshot,
+  }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  assert.equal(readResult.kind, 'partial');
+
+  const restoreResult = restoreReadyWorkerGameState(readResult);
+  assert.equal(restoreResult.kind, 'partial');
+  if (restoreResult.kind === 'partial' && readResult.kind === 'partial') {
+    assert.deepEqual(restoreResult.missingDomains, readResult.missingDomains);
+  }
+
+  assert.deepEqual({
+    players: count(db, 'players'),
+    wallets: count(db, 'player_wallets'),
+    dragons: count(db, 'player_dragons'),
+    ledger: count(db, 'wallet_ledger'),
+    receipts: count(db, 'operation_receipts'),
+  }, countsBefore);
   db.close();
 });
