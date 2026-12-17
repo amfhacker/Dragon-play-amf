@@ -1,5 +1,5 @@
 import type { GameState, Duck, DragonSize, DuckGearId, DuckAuraId, DuckSkinId, Rarity } from '../types/game.ts';
-import type { PlayerCoreStateSnapshot } from './workerPlayerCoreState.ts';
+import type { PlayerCoreStateReadResult, PlayerCoreStateSnapshot } from './workerPlayerCoreState.ts';
 import { isCanonicalPlayerSection } from '../../workers/api/db/playerSectionSchemas.ts';
 import { collectGameInventoryQuantities } from './gameInventory.ts';
 
@@ -44,6 +44,19 @@ export type GameStateRestoreResult =
   | { kind: 'ready'; state: GameState }
   | { kind: 'partial'; missingDomains: string[] }
   | { kind: 'invalid'; reason: string };
+
+export type WorkerGameStateRestoreResult = GameStateRestoreResult
+  | { kind: 'unauthenticated' }
+  | { kind: 'unavailable'; reason: string };
+
+export function restoreReadyWorkerGameState(
+  result: PlayerCoreStateReadResult,
+): WorkerGameStateRestoreResult {
+  if (result.kind === 'unauthenticated') return result;
+  if (result.kind === 'unavailable') return result;
+  if (result.kind === 'partial') return result;
+  return restoreGameStateFromCoreSnapshot(result.snapshot);
+}
 
 function isRecord(value: unknown): value is RecordValue {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);

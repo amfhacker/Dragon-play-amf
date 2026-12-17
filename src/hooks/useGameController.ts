@@ -74,6 +74,7 @@ import {
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
 import { readReadyPlayerCoreState } from '../services/workerPlayerCoreState';
+import { restoreReadyWorkerGameState } from '../services/workerGameStateAdapter';
 import {
   readWorkerPlayerPreferences,
   saveWorkerPlayerPreferences,
@@ -212,7 +213,7 @@ export function useGameController() {
   );
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [cloudStateReadiness, setCloudStateReadiness] = useState<
-    'idle' | 'checking-session' | 'checking-d1' | 'd1-partial' | 'd1-ready-unmapped' | 'unauthenticated' | 'unavailable'
+    'idle' | 'checking-session' | 'checking-d1' | 'd1-partial' | 'd1-ready-unmapped' | 'd1-restored-read-only' | 'unauthenticated' | 'unavailable'
   >('idle');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
   const [godsInitialSubTab, setGodsInitialSubTab] = useState<GodsSubTab>('GODS');
@@ -884,11 +885,31 @@ export function useGameController() {
         }
       }
       setCloudStateReadiness('checking-d1');
-      const result = await readReadyPlayerCoreState();
+      const readResult = await readReadyPlayerCoreState();
       if (cancelled) return;
+      const result = restoreReadyWorkerGameState(readResult);
       if (result.kind === 'partial') setCloudStateReadiness('d1-partial');
-      else if (result.kind === 'ready') setCloudStateReadiness('d1-ready-unmapped');
-      else if (result.kind === 'unauthenticated') setCloudStateReadiness('unauthenticated');
+      else if (result.kind === 'ready') {
+        commitState(result.state);
+        setHasSave(true);
+        setExtraChestReadyAt(result.state.stats.extraChestReadyAt ?? 0);
+        prevReadyTaskIdsRef.current = new Set(
+          result.state.dailyTasks.filter((task) => !task.claimed && task.progress >= task.target).map((task) => task.id),
+        );
+        prevCostResetMapRef.current = new Map(
+          result.state.ducks
+            .filter((dragon) => Boolean(dragon.costResetEndsAt && dragon.costResetEndsAt > Date.now()))
+            .map((dragon) => [dragon.id, dragon.costResetEndsAt as number]),
+        );
+        prevBreedingMapRef.current = new Map(
+          result.state.ducks
+            .filter((dragon) => Boolean(dragon.breedingEndsAt && dragon.breedingEndsAt > Date.now()))
+            .map((dragon) => [dragon.id, dragon.breedingEndsAt as number]),
+        );
+        prevEventIndexRef.current = result.state.weekendEventIndex ?? 0;
+        setCloudStateReadiness('d1-restored-read-only');
+      } else if (result.kind === 'unauthenticated') setCloudStateReadiness('unauthenticated');
+      else if (result.kind === 'invalid') setCloudStateReadiness('d1-ready-unmapped');
       else setCloudStateReadiness('unavailable');
     })();
     return () => {

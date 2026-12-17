@@ -193,6 +193,8 @@ export function App() {
     ? 'حالة D1 غير مكتملة؛ هذه الواجهة للمعاينة فقط ولا تمثل حفظًا مستعادًا.'
     : cloudStateReadiness === 'd1-ready-unmapped'
       ? 'قُرئت حالة D1، لكن تحويلها إلى حالة اللعبة لم يكتمل؛ المعاينة فقط.'
+      : cloudStateReadiness === 'd1-restored-read-only'
+        ? 'استُعيدت الحالة من D1 للعرض، لكن حفظ اللعب وعملياته غير مكتملين؛ هذه معاينة فقط.'
       : cloudStateReadiness === 'unauthenticated'
         ? 'جلسة Telegram غير متحققة؛ هذه الواجهة للمعاينة فقط.'
         : cloudStateReadiness === 'unavailable'

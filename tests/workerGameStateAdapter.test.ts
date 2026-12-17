@@ -5,6 +5,7 @@ import type { Duck, GameState } from '../src/types/game.ts';
 import { collectGameInventoryQuantities } from '../src/services/gameInventory.ts';
 import { splitGameState } from '../src/services/relationalStateSections.ts';
 import {
+  restoreReadyWorkerGameState,
   restoreGameStateFromCoreSnapshot,
   type GameStateRestoreResult,
 } from '../src/services/workerGameStateAdapter.ts';
@@ -126,6 +127,17 @@ test('adapter reconstructs a non-default synthetic snapshot and preserves all pe
   assert.deepEqual(splitGameState(result.state), splitGameState(source));
   assert.deepEqual(result.state.wallet, { connected: false, address: '' });
   assert.equal(result.state.lastSavedAt, 0);
+});
+
+test('React restore gate returns GameState only for a complete snapshot and preserves partial status', () => {
+  const { source, snapshot } = fixture();
+  const ready = restoreReadyWorkerGameState({ kind: 'ready', snapshot });
+  assert.equal(ready.kind, 'ready');
+  if (ready.kind === 'ready') assert.deepEqual(splitGameState(ready.state), splitGameState(source));
+
+  const partial = restoreReadyWorkerGameState({ kind: 'partial', missingDomains: ['market-storage'] });
+  assert.deepEqual(partial, { kind: 'partial', missingDomains: ['market-storage'] });
+  assert.deepEqual(restoreReadyWorkerGameState({ kind: 'unauthenticated' }), { kind: 'unauthenticated' });
 });
 
 test('adapter separates customized vault rows from roster by collectionKind', () => {
