@@ -481,7 +481,7 @@
 ## سجل 2026-12-18 — حسم عقد ملكية المجالات ومخطط لوحة البيض v1
 
 - **الهدف والحالة قبل/بعد:** قبل الدفعة كانت وثيقة مصدر الحقيقة تحتوي توصيات مفتوحة ولم تحدد مالك بعض حقول GameState أو القواعد النهائية للوحة البيض. بعدها أضيف عقد تصميم v1 يميز بيانات اللاعب عن بيانات السوق/التحالف المشتركة والكتالوج، ويحدد الحقول الدائمة ومصادرها، ويثبت مخطط جداول البيض وقواعد أفعال اللوحة الخمسة. لا تتغير حالة التنفيذ؛ المرحلة 4 مفتوحة و`restoration: partial`.
-- **الفرع وGit:** `feat/rebuild-body-soul`، الأساس `72dcc75b3e1ba6f4cbb6f6ee8f6ebe8d91564454`؛ سيثبت SHA بعد commit والدفع.
+- **الفرع وGit:** `feat/rebuild-body-soul`، الأساس `72dcc75b3e1ba6f4cbb6f6ee8f6ebe8d91564454`؛ commit العقد `a9705d578d431965a61da0b5a59d43f64df133e6` دُفع إلى `origin/feat/rebuild-body-soul`، وأظهر `git ls-remote` تطابق HEAD المحلي والبعيد عند هذا SHA.
 - **الملفات والعقود:** أضيف `docs/cloudflare-phase-4-domain-contracts.md`، وأشير إليه في `docs/cloudflare-phase-4-source-of-truth-design.md` بوصفه المرجع المتقدم على المسودة السابقة. قرارات اللوحة تشمل reject للهدف الصريح غير الصالح، FIFO والترتيب الحتمي، Fortune 20% خادميًا مع تثبيت النتيجة في الإيصال، حد auto-merge ستة أزواج وشحنة واحدة، رفض المطرقة على الخلايا المقفلة، وفصل آثار المكافآت حسب المجال. لا migration أو API أو كود أو تغيير readiness.
 - **التحقق:** راجعت `src/engine/eggsActions.ts` و`src/engine/economyHelpers.ts` و`src/data/gameData.ts` و`src/types/game.ts` ومدققات الأقسام. `git diff --check` هو فحص القبول للدفعة الوثائقية. لا اختبارات برمجية لأن سلوك التنفيذ لم يتغير.
 - **البيئة وD1 والنشر:** توثيق محلي على الفرع المصرح. لا نشر ولا health حي ولا اتصال/قراءة/كتابة إلى Cloudflare D1؛ لا bootstrap أو seed أو طلب مصادق أو Deployment ID جديد. لا Supabase أو Production أو `main` أو DNS أو secrets.
