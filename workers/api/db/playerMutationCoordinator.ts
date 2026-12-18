@@ -3,7 +3,7 @@ import type { D1Database, D1PreparedStatement, D1Result } from './types.ts';
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const RECEIPT_TYPE = 'player.mutation.coordinator.v1';
 
-type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export interface CoordinatedDomainWrite {
   /** Stable internal aggregate name; never supplied directly by an HTTP payload. */
@@ -180,7 +180,9 @@ export async function runPlayerMutationCoordinator<T extends JsonValue>(
     db.prepare(
       `INSERT INTO player_state_meta (player_id, state_version, last_operation_id, last_payload_hash)
        SELECT ?, 1, ?, ?
-        WHERE (? IS NULL OR ? = 0)
+        WHERE (? IS NULL OR ? = 0 OR EXISTS (
+                SELECT 1 FROM player_state_meta WHERE player_id = ?
+              ))
           AND NOT EXISTS (SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?)
        ON CONFLICT(player_id) DO UPDATE SET
          state_version = player_state_meta.state_version + 1,
@@ -191,7 +193,7 @@ export async function runPlayerMutationCoordinator<T extends JsonValue>(
          AND NOT EXISTS (SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?)`,
     ).bind(input.playerId, input.operationId, input.payloadHash,
       input.expectedPlayerStateVersion ?? null, input.expectedPlayerStateVersion ?? null,
-      input.playerId, input.operationId,
+      input.playerId, input.playerId, input.operationId,
       input.expectedPlayerStateVersion ?? null, input.expectedPlayerStateVersion ?? null,
       input.playerId, input.operationId),
     invariantFailureGuard(db, 1),

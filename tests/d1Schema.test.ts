@@ -36,7 +36,11 @@ const aggregateVersionMigrationPath = join(root, 'migrations/d1/0009_player_aggr
 const aggregateVersionMigration = existsSync(aggregateVersionMigrationPath)
   ? readFileSync(aggregateVersionMigrationPath, 'utf8')
   : '';
-const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration].join('\n');
+const playerSettingsVersionMigrationPath = join(root, 'migrations/d1/0010_player_settings_version.sql');
+const playerSettingsVersionMigration = existsSync(playerSettingsVersionMigrationPath)
+  ? readFileSync(playerSettingsVersionMigrationPath, 'utf8')
+  : '';
+const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration, playerSettingsVersionMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -227,6 +231,41 @@ test('notification migration preserves existing settings and applies safe defaul
     notification_enabled: 1, notification_auctions: 1, notification_feeding: 1,
     notification_events: 1, notification_tasks: 1,
   });
+  db.close();
+});
+
+test('player settings aggregate version migration backfills existing rows and defaults new rows to version 1', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec([migrationsBeforeAggregateVersions, aggregateVersionMigration].join('\n'));
+  addPlayer(db, 'legacy-settings-player', '9007199254740999');
+  db.prepare(
+    `INSERT INTO player_settings (
+       player_id, muted, haptics_enabled, dragon_motion_enabled,
+       notification_enabled, notification_auctions, notification_feeding, notification_events, notification_tasks
+     ) VALUES (?, 1, 0, 1, 0, 1, 0, 1, 0)`,
+  ).run('legacy-settings-player');
+
+  db.exec(playerSettingsVersionMigration);
+  const existing = db.prepare(
+    `SELECT muted, haptics_enabled, dragon_motion_enabled,
+            notification_enabled, notification_auctions, notification_feeding,
+            notification_events, notification_tasks, settings_version
+       FROM player_settings WHERE player_id = ?`,
+  ).get('legacy-settings-player');
+  assert.deepEqual({ ...existing }, {
+    muted: 1, haptics_enabled: 0, dragon_motion_enabled: 1,
+    notification_enabled: 0, notification_auctions: 1, notification_feeding: 0,
+    notification_events: 1, notification_tasks: 0, settings_version: 1,
+  });
+
+  addPlayer(db, 'new-settings-player', '9007199254741000');
+  db.prepare('INSERT INTO player_settings (player_id) VALUES (?)').run('new-settings-player');
+  assert.equal(db.prepare('SELECT settings_version FROM player_settings WHERE player_id = ?').get('new-settings-player')?.settings_version, 1);
+  assert.throws(() => db.prepare('UPDATE player_settings SET settings_version = 0 WHERE player_id = ?').run('legacy-settings-player'));
+  assert.throws(() => db.prepare('UPDATE player_settings SET settings_version = 1.5 WHERE player_id = ?').run('legacy-settings-player'));
+  assert.equal(count(db, 'wallet_ledger'), 0);
+  assert.equal(count(db, 'operation_receipts'), 0);
   db.close();
 });
 
@@ -516,6 +555,31 @@ test('section repository persists only canonical sections and detects stale vers
     playerId: 'player-1', section: 'profile', expectedVersion: 2, data: profile,
   }), false);
   assert.equal(count(db, 'player_state_sections'), 2);
+  db.close();
+});
+
+test('section CAS allows one concurrent writer without changing canonical player watermark or receipts', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const profile = canonicalProfileSection();
+  const [left, right] = await Promise.all([
+    savePlayerSection(d1, {
+      playerId: 'player-1', section: 'profile', expectedVersion: 0,
+      data: { ...profile, username: 'Concurrent Left' },
+    }),
+    savePlayerSection(d1, {
+      playerId: 'player-1', section: 'profile', expectedVersion: 0,
+      data: { ...profile, username: 'Concurrent Right' },
+    }),
+  ]);
+
+  assert.deepEqual([left, right].sort(), [false, true]);
+  const saved = await findPlayerSection(d1, 'player-1', 'profile');
+  assert.equal(saved?.state_version, 1);
+  assert.ok(['Concurrent Left', 'Concurrent Right'].includes(JSON.parse(saved?.data_json ?? '{}').username));
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
+  assert.equal(count(db, 'operation_receipts'), 0);
   db.close();
 });
 

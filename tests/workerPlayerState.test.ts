@@ -19,6 +19,7 @@ const migration = [
   readFileSync(join(root, 'migrations/d1/0007_player_dragon_collection_position.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0008_player_egg_board.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0009_player_aggregate_versions.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0010_player_settings_version.sql'), 'utf8'),
 ].join('\n');
 const BOT_TOKEN = 'test-bot-token-never-a-real-secret';
 const URL = 'https://example.test';
@@ -68,8 +69,12 @@ function makeD1(db: DatabaseSync, beforeNextBatch?: () => void): D1Database {
         return { success: true, results, meta: { changes: 0, rows_read: results.length } };
       },
       async run<T>(): Promise<D1Result<T>> {
-        const result = db.prepare(query).run(...values as never[]);
-        return { success: true, meta: { changes: Number(result.changes) } };
+        try {
+          const result = db.prepare(query).run(...values as never[]);
+          return { success: true, meta: { changes: Number(result.changes) } };
+        } catch (error) {
+          throw new Error(`LOCAL_D1_STATEMENT_FAILED: ${query}`, { cause: error });
+        }
       },
     };
     return statement;
@@ -84,7 +89,13 @@ function makeD1(db: DatabaseSync, beforeNextBatch?: () => void): D1Database {
         db.exec('BEGIN');
         try {
           const results: D1Result<T>[] = [];
-          for (const statement of statements) results.push(await statement.run<T>());
+          for (let index = 0; index < statements.length; index += 1) {
+            try {
+              results.push(await statements[index].run<T>());
+            } catch (error) {
+              throw new Error(`LOCAL_D1_BATCH_STATEMENT_INDEX_${index}`, { cause: error });
+            }
+          }
           db.exec('COMMIT');
           return results;
         } catch (error) {
@@ -914,5 +925,71 @@ test('same-version concurrent updates allow exactly one writer and reject cross-
     preferences: { muted: false },
   }, 'https://evil.example');
   assert.equal(crossOrigin.status, 403);
+  db.close();
+});
+
+
+test('preference save rolls back watermark and receipt when the settings write is skipped', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const { playerId, cookie } = await createPlayer(env, 918270005);
+  db.exec(`CREATE TRIGGER ignore_player_settings_insert
+    BEFORE INSERT ON player_settings
+    BEGIN SELECT RAISE(IGNORE); END;`);
+
+  await assert.rejects(stateRequest(env, cookie, {
+    operationId: 'settings-atomic-failure-0001',
+    expectedStateVersion: 0,
+    preferences: { muted: true },
+  }));
+
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM player_settings WHERE player_id = ?').get(playerId)?.count, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM player_state_meta WHERE player_id = ?').get(playerId)?.count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_type = 'player.preferences.update'").get(playerId)?.count, 0);
+  db.close();
+});
+
+test('preference mutations advance the local settings version once and replay does not advance it', async () => {
+  const db = makeDatabase();
+  const env = makeEnv(makeD1(db));
+  const { playerId, cookie } = await createPlayer(env, 918270006);
+  const firstBody = {
+    operationId: 'settings-domain-version-0001',
+    expectedStateVersion: 0,
+    preferences: { muted: true },
+  };
+
+  const first = await stateRequest(env, cookie, firstBody);
+  assert.equal(first.status, 200);
+  assert.equal(db.prepare('SELECT settings_version FROM player_settings WHERE player_id = ?').get(playerId)?.settings_version, 1);
+  const afterFirst = db.prepare('SELECT state_version, last_operation_id FROM player_state_meta WHERE player_id = ?')
+    .get(playerId) as { state_version: number; last_operation_id: string };
+  assert.equal(afterFirst.state_version, 1);
+  assert.equal(afterFirst.last_operation_id, firstBody.operationId);
+  const replay = await stateRequest(env, cookie, firstBody);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json() as { replayed: boolean }).replayed, true);
+  assert.equal(db.prepare('SELECT settings_version FROM player_settings WHERE player_id = ?').get(playerId)?.settings_version, 1);
+  const receipt = JSON.parse(String(db.prepare(
+    'SELECT result_json FROM operation_receipts WHERE player_id = ? AND operation_id = ? LIMIT 1',
+  ).get(playerId, firstBody.operationId)?.result_json)) as {
+    payloadHash: string;
+    result: { stateVersion: number; settingsVersion: number; settings: unknown };
+  };
+  const legacyReceipt = JSON.stringify({ ...receipt.result, payloadHash: receipt.payloadHash });
+  db.prepare('UPDATE operation_receipts SET result_json = ? WHERE player_id = ? AND operation_id = ?')
+    .run(legacyReceipt, playerId, firstBody.operationId);
+  const legacyReplay = await stateRequest(env, cookie, firstBody);
+  assert.equal(legacyReplay.status, 200);
+  assert.equal((await legacyReplay.json() as { replayed: boolean }).replayed, true);
+  assert.equal(db.prepare('SELECT settings_version FROM player_settings WHERE player_id = ?').get(playerId)?.settings_version, 1);
+
+  const second = await stateRequest(env, cookie, {
+    operationId: 'settings-domain-version-0002',
+    expectedStateVersion: 1,
+    preferences: { hapticsEnabled: false },
+  });
+  assert.equal(second.status, 200);
+  assert.equal(db.prepare('SELECT settings_version FROM player_settings WHERE player_id = ?').get(playerId)?.settings_version, 2);
   db.close();
 });
