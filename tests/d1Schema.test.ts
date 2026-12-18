@@ -1299,6 +1299,64 @@ test('egg.move_or_merge writes board and canonical merge progress without requir
   db.close();
 });
 
+test('egg.move_or_merge leaves wallet, feed/pass progress, Fortune ownership, and JSON projections untouched', async () => {
+  const db = createDb();
+  addPlayer(db);
+  addMergeProgress(db);
+  db.prepare(`INSERT INTO player_wallets
+    (player_id, corn_units, stars_units, amf_cents, alliance_coin_units, medal_units)
+    VALUES (?, ?, ?, ?, ?, ?)`).run('player-1', 450, 7, 125, 3, 9);
+  db.prepare(`INSERT INTO player_feed_progress
+    (player_id, progress_version, total_feeds, hearts, battle_pass_xp)
+    VALUES (?, ?, ?, ?, ?)`).run('player-1', 4, 12, 188, 31);
+  db.prepare(`INSERT INTO player_battle_pass_progress
+    (player_id, season_id, progress_version, xp, catalog_version)
+    VALUES (?, ?, ?, ?, ?)`).run('player-1', 'test-season', 2, 640, 1);
+  db.prepare('INSERT INTO player_god_card_state (player_id, card_version, updated_at) VALUES (?, ?, ?)')
+    .run('player-1', 3, 1700000000000);
+  db.prepare(`INSERT INTO player_god_cards (player_id, god_key, owned, active, updated_at)
+    VALUES (?, ?, ?, ?, ?)`).run('player-1', 'fortune', 1, 1, 1700000000000);
+  for (const [sectionKey, data] of [
+    ['stats', { autoMergeBoosters: 4, totalMerges: 15, hearts: 222 }],
+    ['competition', { battlePass: { xp: 640 } }],
+    ['alliance', { pack: { coopProgress: { coop_eggs: 145 } } }],
+  ] as const) {
+    db.prepare(`INSERT INTO player_state_sections (player_id, section_key, state_version, data_json)
+      VALUES (?, ?, ?, ?)`).run('player-1', sectionKey, 7, JSON.stringify(data));
+  }
+
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = ? WHERE player_id = ? AND cell_index IN (?, ?)')
+    .run('egg_1', 'player-1', 6, 13);
+  const snapshotOutOfScopeOwners = () => ({
+    wallet: db.prepare(`SELECT corn_units, stars_units, amf_cents, alliance_coin_units, medal_units, wallet_version
+      FROM player_wallets WHERE player_id = ?`).get('player-1'),
+    walletLedgerCount: db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ?').get('player-1'),
+    feedProgress: db.prepare(`SELECT progress_version, total_feeds, hearts, battle_pass_xp
+      FROM player_feed_progress WHERE player_id = ?`).get('player-1'),
+    battlePass: db.prepare(`SELECT season_id, progress_version, xp, catalog_version
+      FROM player_battle_pass_progress WHERE player_id = ?`).get('player-1'),
+    godCardState: db.prepare('SELECT card_version, updated_at FROM player_god_card_state WHERE player_id = ?')
+      .get('player-1'),
+    godCards: db.prepare('SELECT god_key, owned, active, updated_at FROM player_god_cards WHERE player_id = ?')
+      .all('player-1'),
+    projections: db.prepare(`SELECT section_key, state_version, data_json FROM player_state_sections
+      WHERE player_id = ? ORDER BY section_key`).all('player-1'),
+  });
+  const before = snapshotOutOfScopeOwners();
+
+  const result = await moveOrMergePlayerEggCell(d1, {
+    playerId: 'player-1', operationId: 'egg-merge-owner-boundary-01',
+    expectedBoardVersion: 1, expectedMergeProgressVersion: 1, fromIndex: 6, toIndex: 13,
+  });
+
+  assert.equal(result.kind, 'merged');
+  if (result.kind === 'merged') assert.equal(result.receipt.resultItem, 'egg_2');
+  assert.deepEqual(snapshotOutOfScopeOwners(), before);
+  db.close();
+});
+
 test('egg.move_or_merge permits one same-version writer and reports stale board/progress CAS', async () => {
   const db = createDb();
   addPlayer(db);
