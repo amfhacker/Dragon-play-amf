@@ -499,6 +499,7 @@ test('schema, section, board, and player watermark versions remain distinct', as
     playerId: 'player-1', section: 'profile', expectedVersion: 1, data: profile,
   }), false);
   assert.equal((await findPlayerSection(d1, 'player-1', 'profile'))?.state_version, 2);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
 
   await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
   const boardBefore = await readPlayerEggBoard(d1, 'player-1');
@@ -513,8 +514,8 @@ test('schema, section, board, and player watermark versions remain distinct', as
   assert.equal(boardAfter.snapshot?.schemaVersion, 1);
   assert.equal(boardAfter.snapshot?.boardVersion, 2);
 
-  // Current known gap: section and egg-board writes do not advance the player-wide watermark.
-  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
+  // The transitional JSON section remains outside the watermark; the canonical egg intent advances it once.
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
   db.close();
 });
 
@@ -971,10 +972,12 @@ test('egg-board move intent is idempotent, rejects reused IDs and invalid game m
   assert.equal(afterMove.snapshot?.boardVersion, 2);
   assert.equal(afterMove.snapshot?.grid[6]?.item, 'grapes');
   assert.equal(afterMove.snapshot?.grid[13]?.item, 'egg_1');
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
 
   assert.deepEqual(await movePlayerEggCell(d1, input), {
     kind: 'replayed', receipt: { boardVersion: 2, fromIndex: 6, toIndex: 13 },
   });
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
   assert.deepEqual(await movePlayerEggCell(d1, { ...input, toIndex: 8 }), { kind: 'operation_id_reused' });
   assert.deepEqual(await movePlayerEggCell(d1, {
     ...input, operationId: 'egg-move-operation-0002', fromIndex: 7, toIndex: 18,
@@ -988,6 +991,7 @@ test('egg-board move intent is idempotent, rejects reused IDs and invalid game m
   assert.deepEqual(await movePlayerEggCell(d1, {
     ...input, operationId: 'egg-move-operation-0005', expectedBoardVersion: 2, fromIndex: 0, toIndex: 8,
   }), { kind: 'invalid_move', reason: 'source_empty_or_locked' });
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
   assert.equal(count(db, 'operation_receipts'), 1);
   assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
   db.close();
@@ -1013,6 +1017,7 @@ test('egg-board move intent allows exactly one same-version concurrent writer', 
   assert.deepEqual([left.kind, right.kind].sort(), ['conflict', 'moved']);
   assert.equal(count(db, 'operation_receipts'), 1);
   assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
   db.close();
 });
 
@@ -1048,6 +1053,28 @@ test('egg-board move intent batch failure rolls back board version, both cells, 
   assert.equal(afterFailure.snapshot?.boardVersion, 1);
   assert.equal(afterFailure.snapshot?.grid[6]?.item, 'egg_1');
   assert.equal(afterFailure.snapshot?.grid[13]?.item, 'grapes');
+  assert.equal(count(db, 'operation_receipts'), 0);
+  db.close();
+});
+
+test('egg-board ignored cell update aborts the entire batch including board and player versions', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.exec(`CREATE TRIGGER test_ignore_egg_cell_update BEFORE UPDATE ON player_egg_cells
+    WHEN OLD.cell_index = 13 BEGIN SELECT RAISE(IGNORE); END`);
+
+  await assert.rejects(movePlayerEggCell(d1, {
+    playerId: 'player-1', operationId: 'egg-move-ignore-cells-0001',
+    expectedBoardVersion: 1, fromIndex: 6, toIndex: 13,
+  }));
+
+  const after = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(after.snapshot?.boardVersion, 1);
+  assert.equal(after.snapshot?.grid[6]?.item, 'egg_1');
+  assert.equal(after.snapshot?.grid[13]?.item, 'grapes');
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
   assert.equal(count(db, 'operation_receipts'), 0);
   db.close();
 });
