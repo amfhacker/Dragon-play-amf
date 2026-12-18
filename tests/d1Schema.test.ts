@@ -23,7 +23,8 @@ const feedProgressMigration = readFileSync(join(root, 'migrations/d1/0004_player
 const sectionSchemaMigration = readFileSync(join(root, 'migrations/d1/0005_player_state_section_schema_version.sql'), 'utf8');
 const collectionKindMigration = readFileSync(join(root, 'migrations/d1/0006_player_dragon_collection_kind.sql'), 'utf8');
 const collectionPositionMigration = readFileSync(join(root, 'migrations/d1/0007_player_dragon_collection_position.sql'), 'utf8');
-const migration = [legacyMigration, notificationMigration, feedProgressMigration, sectionSchemaMigration, collectionKindMigration, collectionPositionMigration].join('\n');
+const eggBoardMigration = readFileSync(join(root, 'migrations/d1/0008_player_egg_board.sql'), 'utf8');
+const migration = [legacyMigration, notificationMigration, feedProgressMigration, sectionSchemaMigration, collectionKindMigration, collectionPositionMigration, eggBoardMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -559,5 +560,96 @@ test('actual local D1 core-state reader remains fail-closed through React DTO an
     ledger: count(db, 'wallet_ledger'),
     receipts: count(db, 'operation_receipts'),
   }, countsBefore);
+  db.close();
+});
+
+
+test('egg board migration applies from an empty database and enforces board, cell, and FIFO constraints', () => {
+  const db = createDb();
+  assert.equal(count(db, 'players'), 0);
+  assert.equal(count(db, 'player_egg_boards'), 0);
+  assert.equal(count(db, 'player_egg_cells'), 0);
+  assert.equal(count(db, 'player_egg_queue'), 0);
+  assert.equal(count(db, 'player_breeding_state'), 0);
+  assert.equal(count(db, 'player_lucky_breeding_eggs'), 0);
+
+  const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(({ name }) => name));
+  for (const name of ['player_egg_boards', 'player_egg_cells', 'player_egg_queue', 'player_breeding_state', 'player_lucky_breeding_eggs']) {
+    assert.equal(tables.has(name), true, `missing egg-domain table ${name}`);
+  }
+
+  addPlayer(db);
+  db.prepare('INSERT INTO player_egg_boards (player_id) VALUES (?)').run('player-1');
+  const board = db.prepare('SELECT schema_version, board_version, updated_at FROM player_egg_boards WHERE player_id = ? LIMIT 1')
+    .get('player-1') as { schema_version: number; board_version: number; updated_at: number };
+  assert.deepEqual({ schema_version: board.schema_version, board_version: board.board_version }, { schema_version: 1, board_version: 1 });
+  assert.equal(Number.isInteger(board.updated_at), true);
+  assert.ok(board.updated_at >= 0);
+
+  const insertCell = db.prepare('INSERT INTO player_egg_cells (player_id, cell_index, item_type, locked) VALUES (?, ?, ?, ?)');
+  for (let index = 0; index < 30; index += 1) {
+    insertCell.run('player-1', index, index === 0 ? 'egg_1' : null, index === 0 ? 0 : 1);
+  }
+  assert.equal(count(db, 'player_egg_cells'), 30);
+  assert.throws(() => insertCell.run('player-1', 0, null, 0), /UNIQUE|PRIMARY KEY/);
+  assert.throws(() => insertCell.run('player-1', 30, null, 0));
+  assert.throws(() => insertCell.run('player-1', 31, 'unknown_item', 0));
+  assert.throws(() => insertCell.run('player-1', 31, 'egg_1', 1));
+  assert.throws(() => db.prepare('UPDATE player_egg_boards SET board_version = 0 WHERE player_id = ?').run('player-1'));
+  assert.throws(() => db.prepare('UPDATE player_egg_boards SET schema_version = 1.5 WHERE player_id = ?').run('player-1'));
+
+  addPlayer(db, 'player-2', '9007199254740994');
+  assert.throws(() => insertCell.run('player-2', 0, null, 0), /FOREIGN KEY/);
+  assert.throws(() => insertCell.run('missing-player', 0, null, 0), /FOREIGN KEY/);
+
+  const insertQueue = db.prepare('INSERT INTO player_egg_queue (player_id, queue_position, item_type) VALUES (?, ?, ?)');
+  insertQueue.run('player-1', 1, 'grapes');
+  insertQueue.run('player-1', 0, 'egg_1');
+  assert.deepEqual(
+    (db.prepare('SELECT queue_position, item_type FROM player_egg_queue WHERE player_id = ? ORDER BY queue_position')
+      .all('player-1') as Array<{ queue_position: number; item_type: string }>).map((row) => [row.queue_position, row.item_type]),
+    [[0, 'egg_1'], [1, 'grapes']],
+  );
+  assert.throws(() => insertQueue.run('player-1', 1, 'egg_2'), /UNIQUE|PRIMARY KEY/);
+  assert.throws(() => insertQueue.run('player-1', 1000, 'egg_2'));
+  assert.throws(() => insertQueue.run('player-1', 2, 'unknown_item'));
+  assert.throws(() => insertQueue.run('player-2', 0, 'egg_1'), /FOREIGN KEY/);
+  db.close();
+});
+
+test('breeding counters and lucky egg rows enforce owner, type, identity, and per-player limits', () => {
+  const db = createDb();
+  addPlayer(db);
+  addPlayer(db, 'player-2', '9007199254740994');
+
+  db.prepare('INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs) VALUES (?, ?)').run('player-1', 0);
+  db.prepare('INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs) VALUES (?, ?)').run('player-2', 2);
+  assert.equal(count(db, 'player_breeding_state'), 2);
+  assert.throws(() => db.prepare('INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs) VALUES (?, ?)').run('missing-player', 1), /FOREIGN KEY/);
+  assert.throws(() => db.prepare('UPDATE player_breeding_state SET legacy_breeding_eggs = -1 WHERE player_id = ?').run('player-1'));
+  assert.throws(() => db.prepare('UPDATE player_breeding_state SET legacy_breeding_eggs = 1.5 WHERE player_id = ?').run('player-1'));
+
+  const insertLuckyEgg = db.prepare(
+    'INSERT INTO player_lucky_breeding_eggs (player_id, egg_id, parent_rarity, parent_name, earned_at) VALUES (?, ?, ?, ?, ?)',
+  );
+  insertLuckyEgg.run('player-1', 'lucky-1', 'RARE', 'Parent Dragon', 1700000000000);
+  assert.throws(() => insertLuckyEgg.run('player-1', 'lucky-1', 'RARE', 'Parent Dragon', 1700000000001), /UNIQUE|PRIMARY KEY/);
+  assert.throws(() => insertLuckyEgg.run('player-1', 'bad-rarity', 'MYTHIC', 'Parent Dragon', 1700000000000));
+  assert.throws(() => insertLuckyEgg.run('player-1', 'empty-parent', 'RARE', '', 1700000000000));
+  assert.throws(() => insertLuckyEgg.run('player-1', 'fractional-time', 'RARE', 'Parent Dragon', 1.5));
+  assert.throws(() => insertLuckyEgg.run('player-1', 'negative-time', 'RARE', 'Parent Dragon', -1));
+  assert.throws(() => insertLuckyEgg.run('missing-player', 'orphan-egg', 'RARE', 'Parent Dragon', 1700000000000), /FOREIGN KEY/);
+
+  for (let index = 0; index < 1000; index += 1) {
+    insertLuckyEgg.run('player-2', `lucky-${index}`, 'COMMON', 'Parent', index);
+  }
+  assert.equal(
+    (db.prepare('SELECT COUNT(*) AS count FROM player_lucky_breeding_eggs WHERE player_id = ? LIMIT 1').get('player-2') as { count: number }).count,
+    1000,
+  );
+  assert.equal(count(db, 'player_lucky_breeding_eggs'), 1001);
+  assert.throws(() => insertLuckyEgg.run('player-2', 'lucky-over-limit', 'COMMON', 'Parent', 1000), /limit exceeded/);
+  insertLuckyEgg.run('player-1', 'player-one-independent-limit', 'EPIC', 'Other Parent', 1700000000002);
+  assert.equal(count(db, 'player_lucky_breeding_eggs'), 1002);
   db.close();
 });
