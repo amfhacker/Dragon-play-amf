@@ -1,6 +1,6 @@
 # Coordinator متعدد المجالات — تصميم تنفيذ المرحلة 4
 
-**الحالة:** تصميم محلي فقط. لا يضيف API أو migration ولا يغير Worker أو D1. المرحلة 4 تبقى مفتوحة و`restoration: partial`.
+**الحالة:** التصميم ما زال target architecture؛ أضيف في 2026-12-18 primitive داخلي أولي `workers/api/db/playerMutationCoordinator.ts` واختبارات SQLite محلية له. لا route/API أو migration ولا ربط بالـintents الحالية أو نشر/كتابة إلى D1 الحية. لا يطبق بعد كامل receipt `expectedVersions` وdomain versions قبل/بعد أو ledger/projection hooks؛ لذلك لا يعد Coordinator العام مكتملاً. المرحلة 4 تبقى مفتوحة و`restoration: partial`.
 
 **النطاق الثابت:** التنفيذ المستقبلي على `feat/rebuild-body-soul` وCloudflare dev `dragon-amf-dev` فقط. هذه الوثيقة لا تمنح إذنًا باتصال حي أو كتابة D1 أو bootstrap أو نشر.
 
@@ -72,7 +72,8 @@
 ## 8. ترتيب الدمج والتنفيذ
 
 - الدفعة الحالية أضافت اختبار تمييز النسخ، وأثبتت فجوة أن حفظ JSON الانتقالي وحركة لوحة البيض لا يحدثان حاليًا `player_state_meta`.
-- الخطوة البرمجية التالية بعد مراجعة هذا التصميم هي بناء اختبارات مواصفات للمنسق وguard الذري في SQLite أولًا، دون تعديل endpoints أو migrations أو D1 الحية.
-- بعد اجتيازها، يطبّق coordinator داخليًا على المسارات القائمة تدريجيًا: أولًا intent البيض و`feed/progress` والتفضيلات، مع إزالة الاعتماد على كتابة JSON بوصفها حقيقة وتوثيق توافق API. كل intent يبقى وراء اختباره الخاص.
+- أضيفت اختبارات مواصفة محلية للـprimitive تغطي كتابة بيض + feed progress مع watermark واحدة، الكتابة ذات عدة صفوف داخل aggregate، rollback كامل عند CAS قديم في خطوة لاحقة، كاتبين مستقلين متزامنين، كاتبين على aggregate واحد وفائز واحد، replay، وإعادة استخدام operation ID بحمولة مختلفة.
+- أضيف `runPlayerMutationCoordinator()` كمنسق منخفض المستوى لخطط داخلية من statements مثبتة/مربوطة: يكتب watermark مرة، يحرس marker والـreceipt، ويستخدم SQL guard داخل batch لإجبار rollback إذا لم يطابق أي statement عدد الصفوف المتوقع. اجتاز الاختبارات المحلية دون تعديل endpoints أو migrations أو D1 الحية.
+- الخطوة التالية: استكمال contract types للـexpected domain versions وreceipt versions قبل/بعد، ثم دمج primitive في intent واحد (البيض) مع الاختبارات وقياس توافقه مع D1، وبعدها feed/progress والتفضيلات تدريجيًا. لا يمرر العميل SQL أو statements؛ كل plans يجب أن تبنى داخل repositories الموثوقة. لا تزل اعتماد JSON كحقيقة إلا ضمن خطة ترحيل/اشتقاق واضحة واختبارات توافق.
 - لا تبدأ domains جديدة أو migrations قبل اعتماد مصدر الحقيقة ونسخ CAS لكل aggregate وعقد الـintent وآثار الاقتصاد. لا يُحذف أي readiness gap حتى ينجح اختبار D1→DTO→React round-trip للمجال.
 - لا ينتقل المشروع إلى المرحلة 5، ولا تصبح الواجهة جاهزة للعب الحقيقي، حتى إغلاق بوابات المرحلة 4 واختبار Telegram WebView المصرح به لاحقًا.
