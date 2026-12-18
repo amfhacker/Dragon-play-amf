@@ -495,6 +495,7 @@ test('canonical eggs section round-trips through local D1 and rejects malformed 
     { ...eggs, grid: [...eggs.grid].reverse() },
     { ...eggs, eggQueue: ['not-an-egg'] },
     { ...eggs, grid: eggs.grid.map((cell) => cell.index === 0 ? { ...cell, item: 'egg_1' } : cell) },
+    { ...eggs, grid: eggs.grid.map((cell) => cell.index === 0 ? { ...cell, justMerged: false } : cell) },
   ];
 
   for (const data of invalidSections) {

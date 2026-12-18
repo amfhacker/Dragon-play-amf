@@ -458,3 +458,13 @@
 الفحوص: مراجعة مصدر العميل والكتالوج، و`git diff --check` مطلوب قبل الدفع؛ لا اختبارات برمجية لأن الدفعة تصميمية. البيئة محلية فقط؛ لا نشر أو health حي. لم تُقرأ أو تُكتب D1 الحية، ولم يحدث bootstrap أو طلب مصادق أو Supabase.
 
 بوابات القبول: لا تغيير في حارس الجاهزية ولا في supported domains، ولم تبدأ المرحلة 5. التالي اعتماد قواعد المجال أو تعديل التوصيات، ثم إضافة اختبارات مواصفات SQLite محلية تشمل التزامن والتكرار والفشل الذري قبل أي migration أو API. استعادة GameState الكاملة وربط React ومصادقة Telegram WebView واكتمال intents واختبارات round-trip والتزامن والتكرار ما تزال مفتوحة.
+
+## سجل 2026-12-18 — استبعاد أثر رسوم البيض المؤقت من الحفظ
+
+- **الهدف والحالة قبل/بعد:** كان `splitGameState()` ينسخ `justMerged`، وهو علم رسوم متحركة مؤقت، إلى قسم `eggs`، وكان المدقق يسمح به. بعد الدفعة، يزيل splitter هذا الحقل من البيانات الدائمة، ويرفضه عقد `eggs` حتى عند كون قيمته `false`. يظل العلم موجودًا في حالة الواجهة للرسوم فقط. المرحلة 4 مفتوحة و`restoration: partial` كما كانت.
+- **الفرع وGit:** `feat/rebuild-body-soul`، أساس الدفعة `7751202cb619a39e9893c87e58855cf97d6d0ec9`؛ سيثبت SHA بعد commit والدفع.
+- **الملفات والعقود:** `src/services/relationalStateSections.ts`، `workers/api/db/playerSectionSchemas.ts`، `tests/relationalStateSections.test.ts`، `tests/d1Schema.test.ts`، وهذا السجل. لا migration ولا API أو intent جديد ولا تغيير في readiness.
+- **الاختبارات:** `npm run test:d1` **16/16**؛ `npm test` **130/130**؛ `npm run lint` ناجح؛ `npm run build` ناجح؛ `npm run cf:dry-run` ناجح؛ `git diff --check` ناجح. dry-run أظهر `DB=dragon-amf-dev` و`APP_ENV=dev`. ظهرت تحذيرات build غير مانعة: chunk JavaScript 1,072.43 kB يتجاوز حد 500 kB، وتحذير إعداد Vite حول `__dirname`.
+- **البيئة وD1 والنشر:** اختبار SQLite المحلي بالذاكرة فقط. لم تُقرأ أو تُكتب Cloudflare D1 الحية؛ لم يحدث bootstrap أو seed أو طلب مصادق أو health حي أو نشر، ولا Deployment ID جديد. لم يحدث اتصال أو نقل من Supabase، ولم تُقرأ قيمة secret.
+- **بوابات القبول والمخاطر:** اجتاز عقد فصل أثر العرض عن payload الدائم واختبارات D1 المحلية؛ لم تتغير أي بوابة جاهزية، ولم تبدأ المرحلة 5. تبقى استعادة GameState كاملة وربط React واكتمال intents واختبارات round-trip والتزامن والتكرار ومصادقة Telegram WebView مفتوحة.
+- **الخطوة التالية:** إكمال فجوات المجال المحلي باختبارات قبل أي migration أو كتابة حيّة، مع إبقاء الحارس fail-closed. لا يُستخدم تفويض Telegram السابق إلا بعد جاهزية النسخة وبحدوده المحددة.

@@ -35,6 +35,10 @@ export type RelationalSectionRow = {
   data: RelationalSectionData;
 };
 
+function splitPersistedGrid(state: GameState): GameState['grid'] {
+  return state.grid.map(({ justMerged: _justMerged, ...cell }) => cell);
+}
+
 export function splitGameState(state: GameState): Record<RelationalSectionKey, RelationalSectionData> {
   return {
     profile: {
@@ -47,7 +51,7 @@ export function splitGameState(state: GameState): Record<RelationalSectionKey, R
     eggs: {
       breedingEggs: state.breedingEggs,
       luckyBreedingEggs: state.luckyBreedingEggs ?? [],
-      grid: state.grid,
+      grid: splitPersistedGrid(state),
       eggQueue: state.eggQueue,
     },
     content: {

@@ -108,12 +108,11 @@ export function isCanonicalEggsSection(value: unknown): value is Record<string, 
 
   const seenIndices = new Set<number>();
   for (const [position, cell] of value.grid.entries()) {
-    if (!isRecord(cell) || !hasOnlyKeys(cell, new Set(['index', 'item', 'locked', 'justMerged']))) return false;
+    if (!isRecord(cell) || !hasOnlyKeys(cell, new Set(['index', 'item', 'locked']))) return false;
     if (
       !Number.isSafeInteger(cell.index) || Number(cell.index) < 0 || Number(cell.index) >= EGG_GRID_SIZE ||
       Number(cell.index) !== position || seenIndices.has(Number(cell.index)) || typeof cell.locked !== 'boolean' ||
       (cell.item !== null && !isEnum(cell.item, EGG_ITEM_TYPES)) ||
-      (Object.hasOwn(cell, 'justMerged') && typeof cell.justMerged !== 'boolean') ||
       (cell.locked === true && cell.item !== null)
     ) return false;
     seenIndices.add(Number(cell.index));

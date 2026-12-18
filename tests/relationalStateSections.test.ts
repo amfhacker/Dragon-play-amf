@@ -11,13 +11,16 @@ import {
 
 test('splits GameState into eight independently persisted sections', () => {
   const state = createInitialGameState();
+  state.grid[0] = { ...state.grid[0], justMerged: true };
   const sections = splitGameState(state);
 
   assert.deepEqual(Object.keys(sections).sort(), [
     'alliance', 'competition', 'content', 'eggs', 'market', 'profile', 'settings', 'stats',
   ]);
   assert.equal((sections.profile.username as string), state.username);
-  assert.deepEqual(sections.eggs.grid, state.grid);
+  assert.deepEqual(sections.eggs.grid, state.grid.map(({ justMerged: _justMerged, ...cell }) => cell));
+  assert.equal(Object.hasOwn((sections.eggs.grid as Record<string, unknown>[])[0], 'justMerged'), false);
+  assert.equal(state.grid[0].justMerged, true);
   assert.deepEqual((sections.alliance.pack), state.pack);
 });
 
