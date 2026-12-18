@@ -468,3 +468,12 @@
 - **البيئة وD1 والنشر:** اختبار SQLite المحلي بالذاكرة فقط. لم تُقرأ أو تُكتب Cloudflare D1 الحية؛ لم يحدث bootstrap أو seed أو طلب مصادق أو health حي أو نشر، ولا Deployment ID جديد. لم يحدث اتصال أو نقل من Supabase، ولم تُقرأ قيمة secret.
 - **بوابات القبول والمخاطر:** اجتاز عقد فصل أثر العرض عن payload الدائم واختبارات D1 المحلية؛ لم تتغير أي بوابة جاهزية، ولم تبدأ المرحلة 5. تبقى استعادة GameState كاملة وربط React واكتمال intents واختبارات round-trip والتزامن والتكرار ومصادقة Telegram WebView مفتوحة.
 - **الخطوة التالية:** إكمال فجوات المجال المحلي باختبارات قبل أي migration أو كتابة حيّة، مع إبقاء الحارس fail-closed. لا يُستخدم تفويض Telegram السابق إلا بعد جاهزية النسخة وبحدوده المحددة.
+
+## سجل 2026-12-18 — round-trip محلي لأثر رسوم لوحة البيض
+
+- **الهدف والحالة قبل/بعد:** بعد استبعاد `justMerged` من payload الدائم، أُضيف اختبار round-trip يمرر الحالة العابرة إلى splitter ثم يعيد دمج الأقسام. يثبت الاختبار أن حالة الواجهة الأصلية تحتفظ بالعلم بينما لا تستعيده الحالة المعاد بناؤها من الأقسام. وقُيّد نوع الخلية الدائمة بـ`Omit<..., 'justMerged'>`. المرحلة 4 مفتوحة و`restoration: partial`.
+- **الفرع وGit:** `feat/rebuild-body-soul`، أساس الدفعة `3ef94945b355507f72b67fc466e8be666501588f`؛ سيثبت SHA النهائي بعد commit والدفع.
+- **الملفات والعقود:** `src/services/relationalStateSections.ts` و`tests/relationalStateSections.test.ts` و`docs/cloudflare-phase-4.md`. لا migration أو API أو intent أو تغيير readiness.
+- **الاختبارات:** `npm run test:d1` **16/16**؛ `npm test` **130/130**؛ `npm run lint` ناجح؛ `npm run build` ناجح؛ `npm run cf:dry-run` ناجح؛ `git diff --check` ناجح. dry-run أكد `DB=dragon-amf-dev` و`APP_ENV=dev`. تحذيرات البناء الحالية غير مانعة: chunk JavaScript 1,072.43 kB فوق 500 kB وتحذير إعداد Vite حول `__dirname`.
+- **البيئة وD1 والنشر:** اختبارات محلية، وSQLite بالذاكرة فقط. لا قراءة أو كتابة لـCloudflare D1 الحية، ولا bootstrap أو seed أو طلب مصادق أو health حي أو نشر؛ لا Deployment ID جديد. لا اتصال أو نقل من Supabase، ولم تُقرأ قيمة secret.
+- **بوابات القبول والخطوة التالية:** اجتاز اختبار round-trip المحلي لأثر العرض. لم تُغلق بوابات الاستعادة الكاملة أو React التشغيلي أو intents أو التزامن والتكرار أو Telegram WebView، ولم تبدأ المرحلة 5. التالي تنفيذ/اختبار خطوة مجال آمنة أخرى مع إبقاء حارس الجاهزية fail-closed؛ قواعد الدمج والمكافآت غير المحسومة لا تتغير دون اعتماد.

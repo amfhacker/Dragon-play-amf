@@ -71,6 +71,7 @@ test('merge ignores fields outside each section and cannot override currency or 
 
 test('round-trips a local GameState fixture through all eight section mappings (not a D1 restore)', () => {
   const state = createInitialGameState();
+  state.grid[0] = { ...state.grid[0], justMerged: true };
   const sections = splitGameState(state);
   const rows = (Object.keys(sections) as RelationalSectionKey[]).map((section_key) => ({
     section_key,
@@ -83,6 +84,8 @@ test('round-trips a local GameState fixture through all eight section mappings (
     Object.fromEntries(rows.map((row) => [row.section_key, row.data])),
   );
 
+  assert.equal(state.grid[0].justMerged, true);
+  assert.equal(Object.hasOwn(restored.grid[0], 'justMerged'), false);
   assert.deepEqual(
     JSON.parse(JSON.stringify(splitGameState(restored))),
     JSON.parse(JSON.stringify(sections)),

@@ -35,7 +35,9 @@ export type RelationalSectionRow = {
   data: RelationalSectionData;
 };
 
-function splitPersistedGrid(state: GameState): GameState['grid'] {
+type PersistedGridCell = Omit<GameState['grid'][number], 'justMerged'>;
+
+function splitPersistedGrid(state: GameState): PersistedGridCell[] {
   return state.grid.map(({ justMerged: _justMerged, ...cell }) => cell);
 }
 
