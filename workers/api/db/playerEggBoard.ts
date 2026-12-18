@@ -1,4 +1,4 @@
-import type { D1Database } from './types.ts';
+import type { D1Database, D1PreparedStatement } from './types.ts';
 
 export const EGG_BOARD_CELL_COUNT = 30;
 export const EGG_BOARD_QUEUE_LIMIT = 1000;
@@ -42,6 +42,10 @@ export interface EggBoardReadResult {
   reasons: string[];
 }
 
+export interface EggBoardInitializeResult extends EggBoardReadResult {
+  initialization: 'initialized' | 'already-initialized' | 'refused-partial';
+}
+
 interface BoardRow {
   schema_version: unknown;
   board_version: unknown;
@@ -68,6 +72,10 @@ interface LuckyEggRow {
   parent_rarity: unknown;
   parent_name: unknown;
   earned_at: unknown;
+}
+
+interface CountRow {
+  count: unknown;
 }
 
 function isIntegerAtLeast(value: unknown, minimum: number): value is number {
@@ -182,4 +190,78 @@ export async function readPlayerEggBoard(db: D1Database, playerId: string): Prom
     snapshot,
     reasons,
   };
+}
+
+/**
+ * Initializes only a completely empty egg domain. Existing complete data is idempotent;
+ * any partial or malformed footprint is refused unchanged for explicit reconciliation.
+ */
+export async function initializePlayerEggBoard(
+  db: D1Database,
+  playerId: string,
+  now = Date.now(),
+): Promise<EggBoardInitializeResult> {
+  const current = await readPlayerEggBoard(db, playerId);
+  if (current.status === 'ready') return { ...current, initialization: 'already-initialized' };
+
+  const domainTables = [
+    'player_egg_boards', 'player_egg_cells', 'player_egg_queue',
+    'player_breeding_state', 'player_lucky_breeding_eggs',
+  ] as const;
+  const counts = await Promise.all(domainTables.map((table) => db.prepare(
+    `SELECT COUNT(*) AS count FROM ${table} WHERE player_id = ? LIMIT 1`,
+  ).bind(playerId).first<CountRow>()));
+  const hasExistingRows = counts.some((row) => !row || !isIntegerAtLeast(row.count, 0) || row.count !== 0);
+  const emptyDomainReasons = new Set([
+    'missing-board', 'missing-breeding-state', 'invalid-cell-grid', 'invalid-egg-queue',
+  ]);
+  if (hasExistingRows || current.reasons.some((reason) => !emptyDomainReasons.has(reason))) {
+    return { ...current, initialization: 'refused-partial' };
+  }
+  if (!isIntegerAtLeast(now, 0)) throw new Error('INVALID_INITIALIZATION_TIMESTAMP');
+
+  // Keep these server-owned defaults aligned with createInitialGrid() plus loadSavedState(),
+  // which places the first FIFO item into the single initially empty unlocked cell.
+  const openIndices = new Set([6, 7, 8, 11, 12, 13, 16, 17, 18]);
+  const initialItems: Partial<Record<number, EggItemType>> = {
+    6: 'egg_1', 7: 'egg_1', 8: 'egg_2', 11: 'egg_2', 12: 'egg_3',
+    13: 'grapes', 16: 'chalice', 17: 'egg_1', 18: 'chest',
+  };
+  const initialQueue: EggItemType[] = ['egg_2', 'egg_1', 'egg_3', 'egg_1', 'grapes'];
+
+  const statements: D1PreparedStatement[] = [
+    db.prepare(
+      `INSERT INTO player_egg_boards (player_id, schema_version, board_version, updated_at)
+       VALUES (?, 1, 1, ?)`,
+    ).bind(playerId, now),
+    ...Array.from({ length: EGG_BOARD_CELL_COUNT }, (_, index) => db.prepare(
+      `INSERT INTO player_egg_cells (player_id, cell_index, item_type, locked)
+       VALUES (?, ?, ?, ?)`,
+    ).bind(playerId, index, initialItems[index] ?? null, openIndices.has(index) ? 0 : 1)),
+    ...initialQueue.map((item, index) => db.prepare(
+      `INSERT INTO player_egg_queue (player_id, queue_position, item_type)
+       VALUES (?, ?, ?)`,
+    ).bind(playerId, index, item)),
+    db.prepare(
+      `INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs, updated_at)
+       VALUES (?, 0, ?)`,
+    ).bind(playerId, now),
+  ];
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    // Concurrent identical initializers can race after the empty check. Treat a
+    // completed winner as idempotent; never fill/repair a partial concurrent write.
+    const afterRace = await readPlayerEggBoard(db, playerId);
+    if (afterRace.status === 'ready') {
+      return { ...afterRace, initialization: 'already-initialized' };
+    }
+    throw error;
+  }
+
+  const initialized = await readPlayerEggBoard(db, playerId);
+  if (initialized.status !== 'ready') {
+    return { ...initialized, initialization: 'refused-partial' };
+  }
+  return { ...initialized, initialization: 'initialized' };
 }

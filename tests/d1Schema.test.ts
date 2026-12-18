@@ -6,13 +6,14 @@ import test from 'node:test';
 import { createPlayerWithWallet, findPlayerByTelegramId, findPlayerWallet, upsertVerifiedTelegramPlayer } from '../workers/api/db/players.ts';
 import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSections.ts';
 import { isCanonicalEggsSection, isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
-import { createInitialGameState } from '../src/data/gameData.ts';
+import { createInitialGameState, createInitialGrid } from '../src/data/gameData.ts';
+import { fillGridFromQueue } from '../src/engine/economyHelpers.ts';
 import { splitGameState } from '../src/services/relationalStateSections.ts';
 import { readReadyPlayerCoreState } from '../src/services/workerPlayerCoreState.ts';
 import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdapter.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 import { readPlayerCoreState } from '../workers/api/db/playerCoreState.ts';
-import { readPlayerEggBoard } from '../workers/api/db/playerEggBoard.ts';
+import { initializePlayerEggBoard, readPlayerEggBoard } from '../workers/api/db/playerEggBoard.ts';
 
 const root = join(import.meta.dirname, '..');
 const legacyMigration = [
@@ -732,5 +733,123 @@ test('egg board reader reports missing initialization and unsupported schema ins
   const unsupported = await readPlayerEggBoard(d1, 'player-1');
   assert.equal(unsupported.status, 'partial');
   assert.ok(unsupported.reasons.includes('unsupported-schema-version'));
+  db.close();
+});
+
+test('egg board initializer writes the loaded game defaults atomically and reads back 30 ordered cells', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const loadedDefaults = createInitialGameState();
+  const filledDefaults = fillGridFromQueue(loadedDefaults.grid, loadedDefaults.eggQueue);
+
+  const result = await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  assert.equal(result.status, 'ready');
+  assert.equal(result.initialization, 'initialized');
+  assert.deepEqual(result.reasons, []);
+  assert.ok(result.snapshot);
+  assert.equal(result.snapshot.updatedAt, 1700000000123);
+  assert.deepEqual(result.snapshot.grid, filledDefaults.grid.map(({ index, item, locked }) => ({ index, item, locked })));
+  assert.deepEqual(result.snapshot.eggQueue, filledDefaults.eggQueue);
+  assert.equal(result.snapshot.breedingEggs, loadedDefaults.breedingEggs);
+  assert.deepEqual(result.snapshot.luckyBreedingEggs, loadedDefaults.luckyBreedingEggs);
+  assert.equal(result.snapshot.grid.length, 30);
+  assert.deepEqual(result.snapshot.grid.map((cell) => cell.index), Array.from({ length: 30 }, (_, index) => index));
+  assert.deepEqual(result.snapshot.grid.filter((cell) => !cell.locked).map((cell) => cell.index), createInitialGrid().filter((cell) => !cell.locked).map((cell) => cell.index));
+  assert.equal(count(db, 'player_egg_cells'), 30);
+  assert.equal(count(db, 'player_egg_queue'), filledDefaults.eggQueue.length);
+  assert.equal(count(db, 'player_breeding_state'), 1);
+  db.close();
+});
+
+test('egg board initializer is idempotent and does not overwrite an existing complete board', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const first = await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  assert.equal(first.initialization, 'initialized');
+  db.prepare('UPDATE player_egg_cells SET item_type = ? WHERE player_id = ? AND cell_index = ?')
+    .run('egg_4', 'player-1', 6);
+
+  const second = await initializePlayerEggBoard(d1, 'player-1', 1700000000999);
+  assert.equal(second.status, 'ready');
+  assert.equal(second.initialization, 'already-initialized');
+  assert.equal(second.snapshot?.updatedAt, 1700000000123);
+  assert.equal(second.snapshot?.grid[6]?.item, 'egg_4');
+  assert.equal(count(db, 'player_egg_cells'), 30);
+  assert.equal(count(db, 'player_egg_queue'), 5);
+  db.close();
+});
+
+test('egg board initializer refuses a partial footprint without adding or repairing rows', async () => {
+  const db = createDb();
+  addPlayer(db);
+  db.prepare('INSERT INTO player_egg_boards (player_id) VALUES (?)').run('player-1');
+  db.prepare('INSERT INTO player_egg_cells (player_id, cell_index, item_type, locked) VALUES (?, 0, NULL, 0)')
+    .run('player-1');
+  const before = {
+    boards: count(db, 'player_egg_boards'),
+    cells: count(db, 'player_egg_cells'),
+    queue: count(db, 'player_egg_queue'),
+    breeding: count(db, 'player_breeding_state'),
+  };
+
+  const result = await initializePlayerEggBoard(createD1Adapter(db), 'player-1', 1700000000123);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.initialization, 'refused-partial');
+  assert.ok(result.reasons.includes('invalid-cell-grid'));
+  assert.deepEqual({
+    boards: count(db, 'player_egg_boards'),
+    cells: count(db, 'player_egg_cells'),
+    queue: count(db, 'player_egg_queue'),
+    breeding: count(db, 'player_breeding_state'),
+  }, before);
+  db.close();
+});
+
+test('egg board initializer refuses pre-existing breeding state without creating a board', async () => {
+  const db = createDb();
+  addPlayer(db);
+  db.prepare('INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs) VALUES (?, ?)')
+    .run('player-1', 4);
+  const result = await initializePlayerEggBoard(createD1Adapter(db), 'player-1', 1700000000123);
+  assert.equal(result.status, 'partial');
+  assert.equal(result.initialization, 'refused-partial');
+  assert.equal(result.snapshot, null);
+  assert.equal(count(db, 'player_breeding_state'), 1);
+  assert.equal(count(db, 'player_egg_boards'), 0);
+  assert.equal(count(db, 'player_egg_cells'), 0);
+  db.close();
+});
+
+test('egg board initializer rolls back every local write when a batch statement fails', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const failingD1: D1Database = {
+    ...d1,
+    async batch<T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      db.exec('BEGIN');
+      try {
+        const results: D1Result<T>[] = [];
+        for (const [index, statement] of statements.entries()) {
+          if (index === 8) throw new Error('injected local batch failure');
+          results.push(await statement.run<T>());
+        }
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+
+  await assert.rejects(initializePlayerEggBoard(failingD1, 'player-1', 1700000000123), /injected local batch failure/);
+  assert.equal(count(db, 'player_egg_boards'), 0);
+  assert.equal(count(db, 'player_egg_cells'), 0);
+  assert.equal(count(db, 'player_egg_queue'), 0);
+  assert.equal(count(db, 'player_breeding_state'), 0);
+  assert.equal(count(db, 'player_lucky_breeding_eggs'), 0);
   db.close();
 });
