@@ -465,6 +465,54 @@ test('section repository persists only canonical sections and detects stale vers
   db.close();
 });
 
+test('schema, section, board, and player watermark versions remain distinct', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+
+  const profile = canonicalProfileSection();
+  assert.equal(await savePlayerSection(d1, {
+    playerId: 'player-1', section: 'profile', expectedVersion: 0, data: profile,
+  }), true);
+  let savedProfile = await findPlayerSection(d1, 'player-1', 'profile');
+  assert.deepEqual(
+    { schemaVersion: savedProfile?.schema_version, sectionVersion: savedProfile?.state_version },
+    { schemaVersion: 1, sectionVersion: 1 },
+  );
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
+
+  assert.equal(await savePlayerSection(d1, {
+    playerId: 'player-1', section: 'profile', expectedVersion: 1,
+    data: { ...profile, username: 'Updated Player' },
+  }), true);
+  savedProfile = await findPlayerSection(d1, 'player-1', 'profile');
+  assert.deepEqual(
+    { schemaVersion: savedProfile?.schema_version, sectionVersion: savedProfile?.state_version },
+    { schemaVersion: 1, sectionVersion: 2 },
+  );
+  assert.equal(await savePlayerSection(d1, {
+    playerId: 'player-1', section: 'profile', expectedVersion: 1, data: profile,
+  }), false);
+  assert.equal((await findPlayerSection(d1, 'player-1', 'profile'))?.state_version, 2);
+
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  const boardBefore = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(boardBefore.snapshot?.schemaVersion, 1);
+  assert.equal(boardBefore.snapshot?.boardVersion, 1);
+  const move = await movePlayerEggCell(d1, {
+    playerId: 'player-1', operationId: 'egg-move-version-check-1',
+    expectedBoardVersion: 1, fromIndex: 6, toIndex: 13,
+  });
+  assert.equal(move.kind, 'moved');
+  const boardAfter = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(boardAfter.snapshot?.schemaVersion, 1);
+  assert.equal(boardAfter.snapshot?.boardVersion, 2);
+
+  // Current known gap: section and egg-board writes do not advance the player-wide watermark.
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
+  db.close();
+});
+
 test('all eight canonical GameState sections round-trip through local D1 and malformed alliance fails closed', async () => {
   const db = createDb();
   addPlayer(db);
