@@ -6,18 +6,22 @@ import test from 'node:test';
 
 const root = join(import.meta.dirname, '..');
 const migrationsDir = join(root, 'migrations/d1');
-const ownerMigrationPath = join(migrationsDir, '0012_egg_merge_canonical_owners.sql');
+const ownerMigrationPrefix = '0012_';
 
-function migrationFiles(beforeOwnerMigration = false): string[] {
+function migrationNames(): string[] {
   return readdirSync(migrationsDir)
     .filter((name) => /^\d{4}_.+\.sql$/.test(name))
-    .filter((name) => !beforeOwnerMigration || name < '0012_egg_merge_canonical_owners.sql')
-    .sort()
-    .map((name) => readFileSync(join(migrationsDir, name), 'utf8'));
+    .sort();
 }
 
-function applyMigrations(db: DatabaseSync, beforeOwnerMigration = false): void {
-  for (const migration of migrationFiles(beforeOwnerMigration)) db.exec(migration);
+function applyMigrations(db: DatabaseSync, scope: 'all' | 'before-owners' | 'owners' = 'all'): void {
+  const names = migrationNames().filter((name) => {
+    const isOwnerMigration = name >= ownerMigrationPrefix;
+    if (scope === 'before-owners') return !isOwnerMigration;
+    if (scope === 'owners') return isOwnerMigration;
+    return true;
+  });
+  for (const name of names) db.exec(readFileSync(join(migrationsDir, name), 'utf8'));
 }
 
 function addPlayer(db: DatabaseSync): void {
@@ -25,10 +29,10 @@ function addPlayer(db: DatabaseSync): void {
     .run('schema-player', '9007199254740993', 'Schema Test Player');
 }
 
-test('egg merge canonical owner migration is additive and does not backfill projections', () => {
+test('egg merge canonical owner migrations are additive and do not backfill projections', () => {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  applyMigrations(db, true);
+  applyMigrations(db, 'before-owners');
   addPlayer(db);
   db.prepare('INSERT INTO player_wallets (player_id, corn_units) VALUES (?, ?)').run('schema-player', 9);
   db.prepare('INSERT INTO inventory (player_id, item_key, quantity_units, payload_json) VALUES (?, ?, ?, ?)')
@@ -39,7 +43,7 @@ test('egg merge canonical owner migration is additive and does not backfill proj
     .run('schema-player', 'stats', JSON.stringify({ stats: { autoMergeBoosters: 99, totalMerges: 7, hearts: 700 } }));
   db.prepare('INSERT INTO player_state_sections (player_id, section_key, data_json) VALUES (?, ?, ?)')
     .run('schema-player', 'competition', JSON.stringify({ battlePass: { xp: 1234 } }));
-  db.exec(readFileSync(ownerMigrationPath, 'utf8'));
+  applyMigrations(db, 'owners');
 
   const expectedTables = [
     'player_inventory_state',
