@@ -1,6 +1,6 @@
 # عقد المجالات ومصدر الحقيقة — المرحلة 4
 
-**الحالة:** عقد تصميم v1.1 ومخطط محلي، بتاريخ 2026-12-18. اجتازت migrations `0008_player_egg_board.sql` و`0009_player_aggregate_versions.sql` مواصفات SQLite محلية، ووُصلت intents البيض وfeed بالـCoordinator محليًا؛ لم تُطبق migrations على D1 الحية ولا يثبت ذلك تشغيل Worker/React أو اكتمال المرحلة 4.
+**الحالة:** عقد تصميم v1.1 ومخطط محلي، بتاريخ 2026-12-18. اجتازت migrations `0008_player_egg_board.sql` و`0009_player_aggregate_versions.sql` و`0011_player_god_card_ownership.sql` مواصفات SQLite محلية، ووُصلت intents البيض وfeed بالـCoordinator محليًا؛ لم تُطبق migrations على D1 الحية ولا يثبت ذلك تشغيل Worker/React أو اكتمال المرحلة 4. مخطط 0011 لا ينشئ صفوفًا ولا يعمل backfill للاعبين الحاليين.
 
 **النطاق:** Worker وD1 `dragon-amf-dev` مستقبلًا، وكود الفرع `feat/rebuild-body-soul` فقط. لا اتصال أو نقل من Supabase، ولا تغيير `main` أو Production أو DNS أو بوت الإنتاج. لا تُكتب بيانات D1 الحية ضمن هذه الدفعة.
 
@@ -28,7 +28,7 @@
 | `corn`, `stars`, `AMF` | نعم؛ محفظة اللاعب | `player_wallets` بأعداد صحيحة؛ AMF بوحدة cents. التغيير عبر intent و`wallet_ledger` وإيصال. |
 | `grid`, `eggQueue`, `breedingEggs`, `luckyBreedingEggs` | نعم؛ لوحة البيض/التزاوج للاعب | مخططات الجداول المحددة أدناه. لا `justMerged` في D1. |
 | `godOrders` | نعم، عند كونها أوامر مخصصة للاعب؛ لا تشمل تعريف الكتالوج | جدول أوامر لاعب يحفظ `id`, نوع الإله، نوع العنصر المطلوب، صلاحية الأمر، إصدار تعريف المكافأة وحالته؛ القيم المعروضة/المكافآت تُشتق من كتالوج خادمي. |
-| `godCards` | ملكية وفتح البطاقة دائم؛ الاسم والوصف والسعر كتالوج مشترك | جدول ملكية/تفعيل بطاقة اللاعب keyed بـ`player_id, card_id`؛ `owned/active` فقط حالة لاعب. `name`, `subtitle`, `bonusDesc`, `amfCost`, `starCost` بيانات كتالوج وليست مدخلات كتابة من اللاعب. |
+| `godCards` | ملكية وفتح البطاقة دائم؛ الاسم والوصف والسعر كتالوج مشترك | محليًا: `player_god_card_state.card_version` لإصدار مجموعة البطاقات، و`player_god_cards` keyed بـ`player_id, god_key` مع `owned/active` فقط كحالة لاعب؛ `active` يتطلب `owned`. `name`, `subtitle`, `bonusDesc`, `amfCost`, `starCost` بيانات كتالوج وليست مدخلات كتابة من اللاعب. migration 0011 تختبر البنية محليًا فقط، بلا backfill أو مسار كتابة/تفعيل أو onboarding؛ لا يُعد ذلك مصدر Fortune جاهزًا حتى تهيئة النسخ واختبار CAS والملكية.
 | `claimedDailyLevelRewards`, `claimedChallengeRewards`, `claimedAchievements`, `claimedSocials`, `claimedHeartMilestones`, `claimedTreasureSteps`, `claimedHonorPacks`, `usedPromoCodes` | نعم؛ سجلات مطالبات اللاعب | إيصالات/صفوف claims ذات مفتاح فريد حسب اللاعب ونوع الهدف/الفترة. القيم مجرد إسقاط React؛ لا يعتمد الخادم على مصفوفة `claimed` من العميل. |
 | `flipCoins`, `unlockedSkins` | نعم للملكية والكمية؛ لا لتعريفات المجموعة أو قائمة الاحتمالات | مخزون/ملكية معيارية keyed باللاعب ومعرف العنصر/المظهر. اسم الحزمة ومجموعة المظاهر وقائمة الممكنات من كتالوج بإصدار. |
 | `marketListings` | ليست حالة خاصة باللاعب؛ حقيقة سوق مشتركة | جدول قوائم السوق keyed بمعرف listing، مع seller وstatus وأسعار ووقت انتهاء؛ لا تُحفظ نسخة اللاعب كحقيقة. |

@@ -45,7 +45,11 @@ const playerSettingsVersionMigrationPath = join(root, 'migrations/d1/0010_player
 const playerSettingsVersionMigration = existsSync(playerSettingsVersionMigrationPath)
   ? readFileSync(playerSettingsVersionMigrationPath, 'utf8')
   : '';
-const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration, playerSettingsVersionMigration].join('\n');
+const godCardStateMigrationPath = join(root, 'migrations/d1/0011_player_god_card_ownership.sql');
+const godCardStateMigration = existsSync(godCardStateMigrationPath)
+  ? readFileSync(godCardStateMigrationPath, 'utf8')
+  : '';
+const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration, playerSettingsVersionMigration, godCardStateMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -271,6 +275,34 @@ test('player settings aggregate version migration backfills existing rows and de
   assert.throws(() => db.prepare('UPDATE player_settings SET settings_version = 1.5 WHERE player_id = ?').run('legacy-settings-player'));
   assert.equal(count(db, 'wallet_ledger'), 0);
   assert.equal(count(db, 'operation_receipts'), 0);
+  db.close();
+});
+
+test('god-card ownership schema is player-scoped, versioned, and rejects invalid ownership state', () => {
+  const db = createDb();
+  addPlayer(db);
+  db.prepare('INSERT INTO player_god_card_state (player_id) VALUES (?)').run('player-1');
+  db.prepare('INSERT INTO player_god_cards (player_id, god_key, owned, active) VALUES (?, ?, ?, ?)')
+    .run('player-1', 'fortune', 1, 0);
+
+  assert.deepEqual({ ...db.prepare(
+    'SELECT god_key, owned, active FROM player_god_cards WHERE player_id = ? AND god_key = ?',
+  ).get('player-1', 'fortune') }, { god_key: 'fortune', owned: 1, active: 0 });
+  assert.equal(db.prepare('SELECT card_version FROM player_god_card_state WHERE player_id = ?')
+    .get('player-1')?.card_version, 1);
+  assert.throws(() => db.prepare(
+    'INSERT INTO player_god_cards (player_id, god_key, owned, active) VALUES (?, ?, ?, ?)',
+  ).run('player-1', 'unknown', 1, 0));
+  assert.throws(() => db.prepare(
+    'INSERT INTO player_god_cards (player_id, god_key, owned, active) VALUES (?, ?, ?, ?)',
+  ).run('player-1', 'hype', 0, 1));
+  assert.throws(() => db.prepare(
+    'UPDATE player_god_card_state SET card_version = 0 WHERE player_id = ?',
+  ).run('player-1'));
+  assert.throws(() => db.prepare(
+    'INSERT INTO player_god_cards (player_id, god_key, owned, active) VALUES (?, ?, ?, ?)',
+  ).run('missing-player', 'fortune', 1, 0));
+  assert.equal(count(db, 'wallet_ledger'), 0);
   db.close();
 });
 
