@@ -364,3 +364,165 @@ export async function placePlayerEggItem(
     throw error;
   }
 }
+
+
+const PLACE_ALL_OPERATION_TYPE = 'egg.place_all.v1';
+
+type EggPlaceAllPlacement = { item: string; targetIndex: number };
+
+export interface EggPlaceAllReceipt {
+  boardVersion: number;
+  placements: EggPlaceAllPlacement[];
+}
+
+export type EggPlaceAllResult =
+  | { kind: 'placed' | 'replayed'; receipt: EggPlaceAllReceipt }
+  | { kind: 'conflict'; boardVersion: number }
+  | { kind: 'operation_id_reused' }
+  | { kind: 'board_not_ready' }
+  | { kind: 'invalid_request' | 'no_items' | 'no_space' };
+
+function isPlaceAllReceipt(value: unknown): value is EggPlaceAllReceipt {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const receipt = value as Partial<EggPlaceAllReceipt>;
+  if (!isSafeIntegerAtLeast(receipt.boardVersion, 1) || !Array.isArray(receipt.placements) || receipt.placements.length === 0) return false;
+  return receipt.placements.every((placement) => {
+    if (placement === null || typeof placement !== 'object' || Array.isArray(placement)) return false;
+    const item = placement as Partial<EggPlaceAllPlacement>;
+    return typeof item.item === 'string' && item.item.length > 0 && isCellIndex(item.targetIndex);
+  });
+}
+
+function parsePlaceAllReceipt(row: ReceiptRow | null, payloadHash: string): EggPlaceAllReceipt | null | 'reused' {
+  if (!row) return null;
+  if (row.operation_type !== PLACE_ALL_OPERATION_TYPE || typeof row.result_json !== 'string') return 'reused';
+  try {
+    const raw = JSON.parse(row.result_json) as Record<string, unknown>;
+    const result = raw.coordinator === COORDINATOR_RECEIPT_TYPE ? raw.result : raw;
+    if (raw.payloadHash !== payloadHash || !isPlaceAllReceipt(result)) return 'reused';
+    return result;
+  } catch {
+    return 'reused';
+  }
+}
+
+/** Places as many FIFO items as fit, in ascending open-cell order, with no economy side effects. */
+export async function placeAllPlayerEggItems(
+  db: D1Database,
+  input: {
+    playerId: string;
+    operationId: string;
+    expectedBoardVersion: number;
+    now?: number;
+  },
+): Promise<EggPlaceAllResult> {
+  if (
+    typeof input.playerId !== 'string' || input.playerId.length === 0 ||
+    typeof input.operationId !== 'string' || input.operationId.length < 16 || input.operationId.length > 128 ||
+    !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
+    !isSafeIntegerAtLeast(input.expectedBoardVersion, 0) || input.expectedBoardVersion === Number.MAX_SAFE_INTEGER ||
+    (input.now !== undefined && !isSafeIntegerAtLeast(input.now, 0))
+  ) return { kind: 'invalid_request' };
+
+  const payloadHash = await hashPayload(JSON.stringify({
+    operationType: PLACE_ALL_OPERATION_TYPE,
+    expectedBoardVersion: input.expectedBoardVersion,
+  }));
+  const prior = parsePlaceAllReceipt(await findReceipt(db, input.playerId, input.operationId), payloadHash);
+  if (prior === 'reused') return { kind: 'operation_id_reused' };
+  if (prior) return { kind: 'replayed', receipt: prior };
+
+  const board = await readPlayerEggBoard(db, input.playerId);
+  if (board.status !== 'ready' || !board.snapshot) return { kind: 'board_not_ready' };
+  if (board.snapshot.boardVersion !== input.expectedBoardVersion) {
+    return { kind: 'conflict', boardVersion: board.snapshot.boardVersion };
+  }
+
+  const availableCells = board.snapshot.grid.filter((cell) => !cell.locked && cell.item === null);
+  if (availableCells.length === 0) return { kind: 'no_space' };
+  if (board.snapshot.eggQueue.length === 0) return { kind: 'no_items' };
+  const placements: EggPlaceAllPlacement[] = board.snapshot.eggQueue
+    .slice(0, availableCells.length)
+    .map((item, index) => ({ item, targetIndex: availableCells[index]!.index }));
+  if (placements.length === 0) return { kind: 'no_items' };
+
+  const nextVersion = input.expectedBoardVersion + 1;
+  const now = input.now ?? Date.now();
+  const operationMarker = `EXISTS (
+    SELECT 1 FROM player_state_meta
+     WHERE player_id = ? AND last_operation_id = ? AND last_payload_hash = ?
+  )`;
+  const markerBinds = [input.playerId, input.operationId, payloadHash] as const;
+  const cellCases = placements.map(() => 'WHEN ? THEN ?').join(' ');
+  const cellIndices = placements.map(({ targetIndex }) => targetIndex);
+  const cellBindings = placements.flatMap(({ targetIndex, item }) => [targetIndex, item]);
+  const boardWrite = db.prepare(
+    `UPDATE player_egg_boards SET board_version = board_version + 1, updated_at = ?
+      WHERE player_id = ? AND schema_version = 1 AND board_version = ? AND ${operationMarker}`,
+  ).bind(now, input.playerId, input.expectedBoardVersion, ...markerBinds);
+  const cellsWrite = db.prepare(
+    `UPDATE player_egg_cells SET item_type = CASE cell_index ${cellCases} ELSE item_type END
+      WHERE player_id = ? AND cell_index IN (${cellIndices.map(() => '?').join(', ')})
+        AND item_type IS NULL AND locked = 0
+        AND EXISTS (SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?)
+        AND ${operationMarker}`,
+  ).bind(
+    ...cellBindings, input.playerId, ...cellIndices, input.playerId, nextVersion, ...markerBinds,
+  );
+  const writes: Array<{ domain: string; statement: D1PreparedStatement; expectedChanges: number }> = [
+    { domain: 'eggBoard', statement: boardWrite, expectedChanges: 1 },
+    { domain: 'eggBoard', statement: cellsWrite, expectedChanges: placements.length },
+  ];
+  for (const [queuePosition, { item }] of placements.entries()) {
+    writes.push({
+      domain: 'eggBoard',
+      statement: db.prepare(
+        `DELETE FROM player_egg_queue WHERE player_id = ? AND queue_position = ? AND item_type = ?
+          AND EXISTS (SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?)
+          AND ${operationMarker}`,
+      ).bind(input.playerId, queuePosition, item, input.playerId, nextVersion, ...markerBinds),
+      expectedChanges: 1,
+    });
+  }
+  const remainingCount = board.snapshot.eggQueue.length - placements.length;
+  if (remainingCount > 0) {
+    writes.push({
+      domain: 'eggBoard',
+      statement: db.prepare(
+        `UPDATE player_egg_queue SET queue_position = queue_position - ?
+          WHERE player_id = ? AND queue_position >= ?
+            AND EXISTS (SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?)
+            AND ${operationMarker}`,
+      ).bind(placements.length, input.playerId, placements.length, input.playerId, nextVersion, ...markerBinds),
+      expectedChanges: remainingCount,
+    });
+  }
+
+  const receipt: EggPlaceAllReceipt = { boardVersion: nextVersion, placements };
+  try {
+    const outcome = await runPlayerMutationCoordinator(db, {
+      playerId: input.playerId,
+      operationId: input.operationId,
+      operationType: PLACE_ALL_OPERATION_TYPE,
+      payloadHash,
+      result: {
+        boardVersion: receipt.boardVersion,
+        placements: receipt.placements.map(({ item, targetIndex }) => ({ item, targetIndex })),
+      },
+      expectedVersions: { eggBoard: input.expectedBoardVersion },
+      domainVersionsAfter: { eggBoard: nextVersion },
+      writes,
+    });
+    if (outcome.kind === 'operation_id_reused') return outcome;
+    return { kind: outcome.kind === 'replayed' ? 'replayed' : 'placed', receipt: outcome.result as unknown as EggPlaceAllReceipt };
+  } catch (error) {
+    const raced = parsePlaceAllReceipt(await findReceipt(db, input.playerId, input.operationId), payloadHash);
+    if (raced === 'reused') return { kind: 'operation_id_reused' };
+    if (raced) return { kind: 'replayed', receipt: raced };
+    const latest = await readPlayerEggBoard(db, input.playerId);
+    if (latest.status === 'ready' && latest.snapshot && latest.snapshot.boardVersion !== input.expectedBoardVersion) {
+      return { kind: 'conflict', boardVersion: latest.snapshot.boardVersion };
+    }
+    throw error;
+  }
+}
