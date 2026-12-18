@@ -56,11 +56,18 @@ export async function savePlayerSection(
        data_json = excluded.data_json,
        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
      WHERE player_state_sections.state_version = ?
-       AND player_state_sections.schema_version = ?`,
+       AND player_state_sections.schema_version = ?
+       AND player_state_sections.data_json <> excluded.data_json`,
   ).bind(input.playerId, input.section, PLAYER_SECTION_SCHEMA_VERSION, dataJson,
     input.expectedVersion, PLAYER_SECTION_SCHEMA_VERSION).run();
 
-  return result.success && result.meta.changes === 1;
+  if (result.success && result.meta.changes === 1) return true;
+  if (!result.success || result.meta.changes !== 0) return false;
+
+  const current = await findPlayerSection(db, input.playerId, input.section);
+  return current?.state_version === input.expectedVersion
+    && current.schema_version === PLAYER_SECTION_SCHEMA_VERSION
+    && current.data_json === dataJson;
 }
 
 export async function findPlayerSection(

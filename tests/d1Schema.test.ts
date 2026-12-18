@@ -491,6 +491,11 @@ test('schema, section, board, and player watermark versions remain distinct', as
     { schemaVersion: 1, sectionVersion: 2 },
   );
   assert.equal(await savePlayerSection(d1, {
+    playerId: 'player-1', section: 'profile', expectedVersion: 2,
+    data: { ...profile, username: 'Updated Player' },
+  }), true);
+  assert.equal((await findPlayerSection(d1, 'player-1', 'profile'))?.state_version, 2);
+  assert.equal(await savePlayerSection(d1, {
     playerId: 'player-1', section: 'profile', expectedVersion: 1, data: profile,
   }), false);
   assert.equal((await findPlayerSection(d1, 'player-1', 'profile'))?.state_version, 2);
