@@ -160,3 +160,23 @@
 3. البيض وfeed/progress موصولان محليًا واختباراتهما المحلية موثقة؛ الخطوة التالية اختبارات التفضيلات و`savePlayerSection()` ثم تقرير نطاق coordinator لكل منهما، مع إبقاء الأقسام الانتقالية إسقاطات لا مصادر canonical.
 4. أضف عقود النسخ والمصدر للمحفظة والتنانين والمخزون والمهام والمحتوى والسوق والتحالف والمنافسة قبل migrations أو APIs الخاصة بها.
 5. اختبر قراءة متزامنة وround-trip كاملًا على SQLite محليًا؛ أبقِ `restoration: partial` ولا تنفذ كتابة D1 حية أو نشرًا ضمن اعتماد هذا العقد.
+
+
+## مراجعة تنفيذية لمصادر آثار `egg.move_or_merge` — 2026-12-18
+
+هذه مراجعة لواقع المخطط المحلي والعقد أعلاه، وليست تعديلًا لقواعد اللعب أو إعلانًا بأن intent اكتمل. القرار التنفيذي: يبقى الدمج اليدوي المتساوي مرفوضًا fail-closed إلى أن تنفذ ملاك الآثار الناقصة وإصدارات CAS الخاصة بها. لا يجوز اعتبار `player_state_sections` مصدر حقيقة لمجرد أن `autoMergePlayerEggItems()` يحدّث بعض إسقاطاته حاليًا؛ قاعدة الملكية المعتمدة أعلاه تمنع ذلك.
+
+| الأثر/القرار | المالك canonical الذي تسمح الأدلة الحالية باعتماده | الحالة والشرط قبل قبول الدمج اليدوي |
+|---|---|---|
+| عنصر الناتج و`cornValue` | كتالوج الخادم المشترك `EGG_ITEM_META` في `src/data/eggItemCatalog.ts` | مُثبت محليًا بعد توحيد المصدر مع واجهة اللعبة؛ يلزم تثبيت/إظهار إصدار الكتالوج في نتيجة/receipt عند اعتماد عقد المجال. لا يمنح ذلك وحده صلاحية تنفيذ الدمج. |
+| CORN ورصيده ودفتر الحركة | `player_wallets` و`wallet_ledger` | مخططهما ونسخة `wallet_version` موجودة؛ المعاملة تستطيع تضمينهما ذريًا. يبقى تطبيق قيم blitz/incubation/eggSurge وsoft-cap معتمدًا على مصادرها canonical أدناه. |
+| شحنة auto-merge | لا مالك مثبت خارج إسقاط `stats.autoMergeBoosters` الحالي | لا تستخدم قيمة JSON إسقاطية كمخزون canonical؛ يلزم مخزون/aggregate للأدوات بمالك وCAS واستهلاك ذري. |
+| `totalMerges` و`totalEggsHatched` و`dt_merge` | لا جدول/aggregate canonical مطبق لهذه العدادات/المهمة | قيمها الحالية في `stats` و`dailyTasks` إسقاطات. يلزم جدول تقدم/حدث موثوق مع فريدية الفترة/المهمة وإصدار CAS. `player_feed_progress` لا يملك هذه القيم. |
+| Battle Pass XP | `player_feed_progress.battle_pass_xp` هو rollup canonical لما يولده feed فقط | لا يُوسّع حقل feed ليصبح مالك XP لكل المجالات دون عقد يحدد منشأ الأحداث وإصدار الموسم/المطالبة. قسم `competition.battlePass.xp` الحالي projection، لا يكفي للكتابة. يلزم owner لتقدم Battle Pass keyed باللاعب/الموسم وCAS. |
+| hearts | `player_feed_progress.hearts` يملك الزيادة التي يولدها feed فقط | زيادة الدمج غير قابلة للإضافة إلى rollup feed باعتبارها مصدرًا عامًا. يلزم aggregate/ledger تقدم يملك جميع مصادر القلوب أو سجل أحداث موثق؛ إسقاط `stats.hearts` غير كافٍ. |
+| `coop_eggs` | لا جدول تحالف/تقدم مشترك مطبق؛ `alliance.pack.coopProgress` projection | يلزم owner keyed بالتحالف/الموسم أو سجل مساهمات، عضوية/صلاحية موثقة، وإصدار CAS للكيان المشترك. لا تُكتب قيمة JSON اللاعب باعتبارها مصدرًا canonical. |
+| blitz/incubation/eggSurge والتوقيت | لا مصدر حالة تشغيلية canonical مثبت لهذه المضاعفات | قيم العميل/المؤقتات المعروضة لا يعتمدها Worker. يلزم buff/timer owner خادمي بأوقات مطلقة وإصدار، وقواعد تقريب/تجميع مختبرة. |
+| Fortune | migration 0011 تختبر مخطط ملكية فقط؛ لا onboarding/backfill أو مسار كتابة/تفعيل/إصدار مكتمل | لا يمكن إثبات امتلاك البطاقة من جدول فارغ/غير مهيأ. يلزم bootstrap/تحديث ملكية آمن، CAS/version، وتعريف catalog version؛ ثم RNG آمن وتخزين قرار النتيجة في receipt واحدة ذريًا. |
+| النسخ والـreceipt والذرية | `player_egg_boards.board_version`, نسخ wallet الموجودة، `player_state_meta.state_version`, وCoordinator/`operation_receipts` | هذه أدوات تنسيق متاحة محليًا، لكنها لا تعالج غياب مالكي الحقول أعلاه. يجب أن يحمل receipt كل ناتج عشوائي وcatalog version ونسخ aggregates قبل/بعد؛ rollback يشمل كل الملاك. |
+
+**نتيجة الاختبار المحلي في هذه المراجعة:** على SQLite، اختبار قبول `egg_1 → egg_2` ما زال يفشل لأن helper يرفض الزوج بـ`merge_requires_separate_intent`؛ اختبار `egg_love` بلا `next` ينجح ويثبت رفضًا دون كتابة. لا يُحوّل رفض التنفيذ إلى نجاح ولا تُحذف/تُخفّض assertions. يظل الدمج اليدوي غير منفذ حتى تُضاف مصادر الحقيقة/المigrations المطلوبة واختبارات السلوك وCAS/replay والتزامن/الفشل الذري والقراءة بعد الكتابة. لا نشر أو اتصال/كتابة D1 حيّة ضمن هذه المراجعة.
