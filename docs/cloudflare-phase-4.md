@@ -491,7 +491,7 @@
 ## سجل 2026-12-18 — مخطط لوحة البيض 0008 واختبارات SQLite من قاعدة فارغة
 
 - **الهدف والحالة قبل/بعد:** قبل الدفعة كان عقد لوحة البيض محددًا تصميميًا فقط. بعدها أضيفت migration معيارية محلية وأصبحت قيود الجداول مجربة في SQLite من قاعدة نظيفة بعد migrations `0001`–`0007`. التنفيذ ما زال محليًا؛ المرحلة 4 مفتوحة و`restoration: partial`.
-- **الفرع وGit:** `feat/rebuild-body-soul`، أساس الدفعة `86d3dd3396ca46c9f3ed4a1b614994221d91f521`؛ سيثبت SHA الدفعة بعد commit والدفع.
+- **الفرع وGit:** `feat/rebuild-body-soul`، أساس الدفعة `86d3dd3396ca46c9f3ed4a1b614994221d91f521`؛ commit migration والاختبارات `44c63915e452c79117cef9192490d3a7e7699992` دُفع إلى `origin/feat/rebuild-body-soul`، وأظهر `git ls-remote` تطابق HEAD المحلي والبعيد عنده.
 - **الملفات والعقود:** `migrations/d1/0008_player_egg_board.sql` و`tests/d1Schema.test.ts` و`docs/cloudflare-phase-4-domain-contracts.md` و`docs/cloudflare-phase-4.md`. تشمل الجداول boards، وcells (index 0–29، enum العناصر، ومنع عنصر في خانة مقفلة)، queue (FIFO مواضع 0–999)، breeding state، وlucky eggs (مالك/ندرة/وقت/معرف فريد وحد 1000 لكل لاعب). لا API أو Worker أو React أو `supportedDomains` ولا تغيير readiness. invariant وجود 30 صف خلية بالضبط في snapshot مسؤولية قارئ المجال/التهيئة؛ لا تفرضه قيود SQL متعددة الصفوف وحدها.
 - **الاختبارات المحلية:** `npm run test:d1` **18/18**؛ `npm test` **132/132**؛ `npm run lint` ناجح؛ `git diff --check` ناجح. اختبر fixture التهيئة من قاعدة SQLite في الذاكرة بلا لاعبين أو بيانات بيض مسبقة، ورفض الصفوف اليتيمة والمدى والأنواع والمفاتيح المكررة والخلايا المقفلة والعدادات السالبة/الكسرية وحد 1001 بيضة محظوظة للمالك نفسه.
 - **البيئة والنشر:** اختبارات محلية فقط؛ لا نشر ولا health حي ولا Deployment ID جديد.
