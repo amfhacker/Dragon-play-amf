@@ -18,6 +18,7 @@ import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdap
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 import { readPlayerCoreState } from '../workers/api/db/playerCoreState.ts';
 import { initializePlayerEggBoard, readPlayerEggBoard } from '../workers/api/db/playerEggBoard.ts';
+import { movePlayerEggCell } from '../workers/api/db/playerEggIntents.ts';
 
 const root = join(import.meta.dirname, '..');
 const legacyMigration = [
@@ -41,6 +42,7 @@ function createDb(): DatabaseSync {
 }
 
 function createD1Adapter(db: DatabaseSync): D1Database {
+  let batchQueue = Promise.resolve();
   function prepare(query: string): D1PreparedStatement {
     let values: D1Value[] = [];
     const statement: D1PreparedStatement = {
@@ -69,16 +71,21 @@ function createD1Adapter(db: DatabaseSync): D1Database {
   return {
     prepare,
     async batch<T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
-      db.exec('BEGIN');
-      try {
-        const results: D1Result<T>[] = [];
-        for (const statement of statements) results.push(await statement.run<T>());
-        db.exec('COMMIT');
-        return results;
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
+      const execute = async () => {
+        db.exec('BEGIN');
+        try {
+          const results: D1Result<T>[] = [];
+          for (const statement of statements) results.push(await statement.run<T>());
+          db.exec('COMMIT');
+          return results;
+        } catch (error) {
+          db.exec('ROLLBACK');
+          throw error;
+        }
+      };
+      const result = batchQueue.then(execute, execute);
+      batchQueue = result.then(() => undefined, () => undefined);
+      return result;
     },
   };
 }
@@ -886,5 +893,108 @@ test('egg board initializer rolls back every local write when a batch statement 
   assert.equal(count(db, 'player_egg_queue'), 0);
   assert.equal(count(db, 'player_breeding_state'), 0);
   assert.equal(count(db, 'player_lucky_breeding_eggs'), 0);
+  db.close();
+});
+
+test('egg-board move intent is idempotent, rejects reused IDs and invalid game moves without extra writes', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+
+  const input = {
+    playerId: 'player-1',
+    operationId: 'egg-move-operation-0001',
+    expectedBoardVersion: 1,
+    fromIndex: 6,
+    toIndex: 13,
+    now: 1700000000456,
+  };
+  const first = await movePlayerEggCell(d1, input);
+  assert.deepEqual(first, {
+    kind: 'moved', receipt: { boardVersion: 2, fromIndex: 6, toIndex: 13 },
+  });
+  const afterMove = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(afterMove.snapshot?.boardVersion, 2);
+  assert.equal(afterMove.snapshot?.grid[6]?.item, 'grapes');
+  assert.equal(afterMove.snapshot?.grid[13]?.item, 'egg_1');
+
+  assert.deepEqual(await movePlayerEggCell(d1, input), {
+    kind: 'replayed', receipt: { boardVersion: 2, fromIndex: 6, toIndex: 13 },
+  });
+  assert.deepEqual(await movePlayerEggCell(d1, { ...input, toIndex: 8 }), { kind: 'operation_id_reused' });
+  assert.deepEqual(await movePlayerEggCell(d1, {
+    ...input, operationId: 'egg-move-operation-0002', fromIndex: 7, toIndex: 18,
+  }), { kind: 'conflict', boardVersion: 2 });
+  assert.deepEqual(await movePlayerEggCell(d1, {
+    ...input, operationId: 'egg-move-operation-0003', expectedBoardVersion: 2, fromIndex: 7, toIndex: 13,
+  }), { kind: 'invalid_move', reason: 'merge_requires_separate_intent' });
+  assert.deepEqual(await movePlayerEggCell(d1, {
+    ...input, operationId: 'egg-move-operation-0004', expectedBoardVersion: 2, fromIndex: 7, toIndex: 0,
+  }), { kind: 'invalid_move', reason: 'target_locked' });
+  assert.deepEqual(await movePlayerEggCell(d1, {
+    ...input, operationId: 'egg-move-operation-0005', expectedBoardVersion: 2, fromIndex: 0, toIndex: 8,
+  }), { kind: 'invalid_move', reason: 'source_empty_or_locked' });
+  assert.equal(count(db, 'operation_receipts'), 1);
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  db.close();
+});
+
+test('egg-board move intent allows exactly one same-version concurrent writer', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+
+  const [left, right] = await Promise.all([
+    movePlayerEggCell(d1, {
+      playerId: 'player-1', operationId: 'egg-move-concurrent-left',
+      expectedBoardVersion: 1, fromIndex: 6, toIndex: 13,
+    }),
+    movePlayerEggCell(d1, {
+      playerId: 'player-1', operationId: 'egg-move-concurrent-right',
+      expectedBoardVersion: 1, fromIndex: 7, toIndex: 18,
+    }),
+  ]);
+
+  assert.deepEqual([left.kind, right.kind].sort(), ['conflict', 'moved']);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  db.close();
+});
+
+test('egg-board move intent batch failure rolls back board version, both cells, and receipt', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  const failingD1: D1Database = {
+    ...d1,
+    async batch<T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      db.exec('BEGIN');
+      try {
+        const results: D1Result<T>[] = [];
+        for (const [index, statement] of statements.entries()) {
+          if (index === 2) throw new Error('injected egg move batch failure');
+          results.push(await statement.run<T>());
+        }
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+
+  await assert.rejects(movePlayerEggCell(failingD1, {
+    playerId: 'player-1', operationId: 'egg-move-rollback-0001',
+    expectedBoardVersion: 1, fromIndex: 6, toIndex: 13,
+  }), /injected egg move batch failure/);
+  const afterFailure = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(afterFailure.snapshot?.boardVersion, 1);
+  assert.equal(afterFailure.snapshot?.grid[6]?.item, 'egg_1');
+  assert.equal(afterFailure.snapshot?.grid[13]?.item, 'grapes');
+  assert.equal(count(db, 'operation_receipts'), 0);
   db.close();
 });
