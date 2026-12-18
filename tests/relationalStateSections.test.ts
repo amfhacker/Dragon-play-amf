@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createInitialGameState } from '../src/data/gameData.ts';
+import type { GameState } from '../src/types/game.ts';
 import { isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
 import {
+  eggBoardReadResultToSection,
   mergeGameStateSections,
   splitGameState,
   type RelationalSectionKey,
@@ -90,4 +92,39 @@ test('round-trips a local GameState fixture through all eight section mappings (
     JSON.parse(JSON.stringify(splitGameState(restored))),
     JSON.parse(JSON.stringify(sections)),
   );
+});
+
+test('egg-board adapter emits only canonical eggs data from a ready snapshot', () => {
+  const state = createInitialGameState();
+  const eggs = splitGameState(state).eggs;
+  const result = eggBoardReadResultToSection({
+    status: 'ready',
+    reasons: [],
+    snapshot: {
+      schemaVersion: 1,
+      boardVersion: 2,
+      updatedAt: 1700000000000,
+      breedingEggs: eggs.breedingEggs as number,
+      luckyBreedingEggs: eggs.luckyBreedingEggs as NonNullable<GameState['luckyBreedingEggs']>,
+      grid: eggs.grid as GameState['grid'],
+      eggQueue: eggs.eggQueue as GameState['eggQueue'],
+    },
+  });
+  assert.deepEqual(result, eggs);
+  assert.equal(isCanonicalPlayerSection('eggs', result), true);
+
+  assert.equal(eggBoardReadResultToSection({
+    status: 'partial', reasons: ['missing-board'], snapshot: null,
+  }), null);
+  assert.equal(eggBoardReadResultToSection({
+    status: 'ready', reasons: [], snapshot: {
+      schemaVersion: 1,
+      boardVersion: 2,
+      updatedAt: 1700000000000,
+      breedingEggs: 0,
+      luckyBreedingEggs: [],
+      grid: [null] as unknown as GameState['grid'],
+      eggQueue: [],
+    },
+  }), null);
 });

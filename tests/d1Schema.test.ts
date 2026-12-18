@@ -8,7 +8,11 @@ import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSe
 import { isCanonicalEggsSection, isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
 import { createInitialGameState, createInitialGrid } from '../src/data/gameData.ts';
 import { fillGridFromQueue } from '../src/engine/economyHelpers.ts';
-import { splitGameState } from '../src/services/relationalStateSections.ts';
+import {
+  eggBoardReadResultToSection,
+  mergeGameStateSections,
+  splitGameState,
+} from '../src/services/relationalStateSections.ts';
 import { readReadyPlayerCoreState } from '../src/services/workerPlayerCoreState.ts';
 import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdapter.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
@@ -759,6 +763,37 @@ test('egg board initializer writes the loaded game defaults atomically and reads
   assert.equal(count(db, 'player_egg_cells'), 30);
   assert.equal(count(db, 'player_egg_queue'), filledDefaults.eggQueue.length);
   assert.equal(count(db, 'player_breeding_state'), 1);
+  db.close();
+});
+
+test('local SQLite egg-board read round-trips through canonical eggs section and GameState mapping', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const base = createInitialGameState();
+  const initialized = await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  const read = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(initialized.status, 'ready');
+  assert.equal(read.status, 'ready');
+
+  const section = eggBoardReadResultToSection(read);
+  assert.ok(section);
+  assert.equal(isCanonicalPlayerSection('eggs', section), true);
+  const restored = mergeGameStateSections(base, { eggs: section });
+  const roundTripped = splitGameState(restored).eggs;
+
+  assert.deepEqual(roundTripped, section);
+  assert.equal((roundTripped.grid as Array<{ index: number }>).length, 30);
+  assert.deepEqual((roundTripped.grid as Array<{ index: number }>).map(({ index }) => index),
+    Array.from({ length: 30 }, (_, index) => index));
+  assert.deepEqual(roundTripped.eggQueue, ['egg_2', 'egg_1', 'egg_3', 'egg_1', 'grapes']);
+  assert.equal(roundTripped.breedingEggs, 0);
+  assert.deepEqual(roundTripped.luckyBreedingEggs, []);
+  assert.deepEqual((roundTripped.grid as Array<{ index: number; item: string | null }>)
+    .filter(({ item }) => item !== null).map(({ index, item }) => [index, item]), [
+    [6, 'egg_1'], [7, 'egg_1'], [8, 'egg_2'], [11, 'egg_2'], [12, 'egg_3'],
+    [13, 'grapes'], [16, 'chalice'], [17, 'egg_1'], [18, 'chest'],
+  ]);
   db.close();
 });
 

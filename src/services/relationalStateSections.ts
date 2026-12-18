@@ -1,4 +1,6 @@
 import type { GameState } from '../types/game.ts';
+import type { EggBoardReadResult } from '../../workers/api/db/playerEggBoard.ts';
+import { isCanonicalPlayerSection } from '../../workers/api/db/playerSectionSchemas.ts';
 
 export const RELATIONAL_SECTIONS = [
   'profile',
@@ -94,6 +96,23 @@ export function splitGameState(state: GameState): Record<RelationalSectionKey, R
       dragonMotionEnabled: state.dragonMotionEnabled,
     },
   };
+}
+
+/** Converts only a ready D1 egg-board read into the canonical GameState eggs section. */
+export function eggBoardReadResultToSection(result: EggBoardReadResult): RelationalSectionData | null {
+  const snapshot = result.status === 'ready' ? result.snapshot : null;
+  if (!snapshot || snapshot.schemaVersion !== 1 || !Number.isSafeInteger(snapshot.boardVersion) ||
+      snapshot.boardVersion < 1 || !Number.isSafeInteger(snapshot.updatedAt) || snapshot.updatedAt < 0 ||
+      !Array.isArray(snapshot.grid) || snapshot.grid.some((cell) => !cell || typeof cell !== 'object') ||
+      !Array.isArray(snapshot.eggQueue) || !Array.isArray(snapshot.luckyBreedingEggs)) return null;
+
+  const section: RelationalSectionData = {
+    breedingEggs: snapshot.breedingEggs,
+    luckyBreedingEggs: snapshot.luckyBreedingEggs,
+    grid: snapshot.grid.map(({ index, item, locked }) => ({ index, item, locked })),
+    eggQueue: snapshot.eggQueue,
+  };
+  return isCanonicalPlayerSection('eggs', section) ? section : null;
 }
 
 function assignSection(
