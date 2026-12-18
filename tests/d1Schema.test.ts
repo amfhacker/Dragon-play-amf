@@ -18,7 +18,7 @@ import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdap
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 import { readPlayerCoreState } from '../workers/api/db/playerCoreState.ts';
 import { initializePlayerEggBoard, readPlayerEggBoard } from '../workers/api/db/playerEggBoard.ts';
-import { movePlayerEggCell } from '../workers/api/db/playerEggIntents.ts';
+import { movePlayerEggCell, placePlayerEggItem } from '../workers/api/db/playerEggIntents.ts';
 
 const root = join(import.meta.dirname, '..');
 const legacyMigration = [
@@ -1066,6 +1066,98 @@ test('egg board initializer rolls back every local write when a batch statement 
   assert.equal(count(db, 'player_breeding_state'), 0);
   assert.equal(count(db, 'player_lucky_breeding_eggs'), 0);
   db.close();
+});
+
+test('egg place-one consumes FIFO, reads back canonical state, and replays without a second write', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = NULL WHERE player_id = ? AND cell_index = ?')
+    .run('player-1', 6);
+
+  const input = {
+    playerId: 'player-1', operationId: 'egg-place-one-operation-01',
+    expectedBoardVersion: 1, targetIndex: 6, now: 1700000000456,
+  };
+  assert.deepEqual(await placePlayerEggItem(d1, input), {
+    kind: 'placed', receipt: { boardVersion: 2, item: 'egg_2', targetIndex: 6 },
+  });
+  const after = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(after.status, 'ready');
+  assert.equal(after.snapshot?.boardVersion, 2);
+  assert.equal(after.snapshot?.grid[6]?.item, 'egg_2');
+  assert.deepEqual(after.snapshot?.eggQueue, ['egg_1', 'egg_3', 'egg_1', 'grapes']);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
+    .get('player-1')?.state_version, 1);
+  assert.deepEqual(await placePlayerEggItem(d1, input), {
+    kind: 'replayed', receipt: { boardVersion: 2, item: 'egg_2', targetIndex: 6 },
+  });
+  assert.deepEqual(await placePlayerEggItem(d1, { ...input, targetIndex: 7 }), { kind: 'operation_id_reused' });
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
+    .get('player-1')?.state_version, 1);
+  db.close();
+});
+
+test('egg place-one chooses the lowest empty unlocked cell and refuses an invalid explicit target', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = NULL WHERE player_id = ? AND cell_index IN (?, ?)')
+    .run('player-1', 6, 7);
+
+  assert.deepEqual(await placePlayerEggItem(d1, {
+    playerId: 'player-1', operationId: 'egg-place-one-default-001', expectedBoardVersion: 1,
+  }), { kind: 'placed', receipt: { boardVersion: 2, item: 'egg_2', targetIndex: 6 } });
+  assert.deepEqual(await placePlayerEggItem(d1, {
+    playerId: 'player-1', operationId: 'egg-place-one-invalid-001', expectedBoardVersion: 2, targetIndex: 8,
+  }), { kind: 'invalid_target' });
+  const after = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(after.snapshot?.grid[7]?.item, null);
+  assert.deepEqual(after.snapshot?.eggQueue, ['egg_1', 'egg_3', 'egg_1', 'grapes']);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  db.close();
+});
+
+test('egg place-one permits one same-version writer and rolls back if queue consumption is ignored', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = NULL WHERE player_id = ? AND cell_index IN (?, ?)')
+    .run('player-1', 6, 7);
+
+  const [left, right] = await Promise.all([
+    placePlayerEggItem(d1, { playerId: 'player-1', operationId: 'egg-place-race-left-001', expectedBoardVersion: 1, targetIndex: 6 }),
+    placePlayerEggItem(d1, { playerId: 'player-1', operationId: 'egg-place-race-right-01', expectedBoardVersion: 1, targetIndex: 7 }),
+  ]);
+  assert.deepEqual([left.kind, right.kind].sort(), ['conflict', 'placed']);
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  assert.equal(count(db, 'operation_receipts'), 1);
+
+  const rollbackDb = createDb();
+  addPlayer(rollbackDb);
+  const rollbackD1 = createD1Adapter(rollbackDb);
+  await initializePlayerEggBoard(rollbackD1, 'player-1', 1700000000123);
+  rollbackDb.prepare('UPDATE player_egg_cells SET item_type = NULL WHERE player_id = ? AND cell_index = ?')
+    .run('player-1', 6);
+  rollbackDb.exec(`CREATE TRIGGER test_ignore_egg_queue_delete BEFORE DELETE ON player_egg_queue
+    BEGIN SELECT RAISE(IGNORE); END`);
+  await assert.rejects(placePlayerEggItem(rollbackD1, {
+    playerId: 'player-1', operationId: 'egg-place-rollback-001', expectedBoardVersion: 1, targetIndex: 6,
+  }));
+  const afterFailure = await readPlayerEggBoard(rollbackD1, 'player-1');
+  assert.equal(afterFailure.snapshot?.boardVersion, 1);
+  assert.equal(afterFailure.snapshot?.grid[6]?.item, null);
+  assert.deepEqual(afterFailure.snapshot?.eggQueue, ['egg_2', 'egg_1', 'egg_3', 'egg_1', 'grapes']);
+  assert.equal(count(rollbackDb, 'operation_receipts'), 0);
+  assert.equal(rollbackDb.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
+    .get('player-1')?.state_version ?? 0, 0);
+  db.close();
+  rollbackDb.close();
 });
 
 test('egg-board move intent is idempotent, rejects reused IDs and invalid game moves without extra writes', async () => {
