@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
@@ -31,7 +31,12 @@ const sectionSchemaMigration = readFileSync(join(root, 'migrations/d1/0005_playe
 const collectionKindMigration = readFileSync(join(root, 'migrations/d1/0006_player_dragon_collection_kind.sql'), 'utf8');
 const collectionPositionMigration = readFileSync(join(root, 'migrations/d1/0007_player_dragon_collection_position.sql'), 'utf8');
 const eggBoardMigration = readFileSync(join(root, 'migrations/d1/0008_player_egg_board.sql'), 'utf8');
-const migration = [legacyMigration, notificationMigration, feedProgressMigration, sectionSchemaMigration, collectionKindMigration, collectionPositionMigration, eggBoardMigration].join('\n');
+const migrationsBeforeAggregateVersions = [legacyMigration, notificationMigration, feedProgressMigration, sectionSchemaMigration, collectionKindMigration, collectionPositionMigration, eggBoardMigration].join('\n');
+const aggregateVersionMigrationPath = join(root, 'migrations/d1/0009_player_aggregate_versions.sql');
+const aggregateVersionMigration = existsSync(aggregateVersionMigrationPath)
+  ? readFileSync(aggregateVersionMigrationPath, 'utf8')
+  : '';
+const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -152,6 +157,55 @@ test('the fresh D1 migrations apply to SQLite without PostgreSQL-only types or s
     'notification_enabled', 'notification_auctions', 'notification_feeding',
     'notification_events', 'notification_tasks',
   ]) assert.ok(settingsColumns.some((column) => column.name === name), `missing player_settings column ${name}`);
+  db.close();
+});
+
+test('wallet and dragon aggregate version migration backfills existing rows and defaults new rows to version 1', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec(migrationsBeforeAggregateVersions);
+  addPlayer(db);
+  db.prepare(
+    `INSERT INTO player_wallets (player_id, corn_units, stars_units, amf_cents, medal_units)
+     VALUES ('player-1', 480, 12, 400, 47)`,
+  ).run();
+  db.prepare(
+    `INSERT INTO player_dragons (id, player_id, name, skin, rarity, level, slot_index, payload_json, collection_kind, collection_position)
+     VALUES ('legacy-dragon', 'player-1', 'Legacy Dragon', 'classic', 'RARE', 2, 0, '{"feedsProgress":12}', 'ROSTER', 0)`,
+  ).run();
+
+  db.exec(aggregateVersionMigration);
+  const walletColumns = new Set((db.prepare('PRAGMA table_info(player_wallets)').all() as Array<{ name: string }>).map(({ name }) => name));
+  const dragonColumns = new Set((db.prepare('PRAGMA table_info(player_dragons)').all() as Array<{ name: string }>).map(({ name }) => name));
+  assert.equal(walletColumns.has('wallet_version'), true, 'missing player_wallets.wallet_version');
+  assert.equal(dragonColumns.has('dragon_version'), true, 'missing player_dragons.dragon_version');
+
+  const existingWallet = db.prepare(
+    'SELECT corn_units, stars_units, amf_cents, medal_units, wallet_version FROM player_wallets WHERE player_id = ?',
+  ).get('player-1') as { corn_units: number; stars_units: number; amf_cents: number; medal_units: number; wallet_version: number };
+  assert.deepEqual({ ...existingWallet }, {
+    corn_units: 480, stars_units: 12, amf_cents: 400, medal_units: 47, wallet_version: 1,
+  });
+  const existingDragon = db.prepare(
+    'SELECT level, payload_json, dragon_version FROM player_dragons WHERE id = ?',
+  ).get('legacy-dragon') as { level: number; payload_json: string; dragon_version: number };
+  assert.deepEqual({ ...existingDragon }, { level: 2, payload_json: '{"feedsProgress":12}', dragon_version: 1 });
+
+  addPlayer(db, 'player-2', '9007199254740994');
+  db.prepare('INSERT INTO player_wallets (player_id) VALUES (?)').run('player-2');
+  db.prepare(
+    `INSERT INTO player_dragons (id, player_id, name, skin, rarity, collection_kind, collection_position)
+     VALUES ('new-dragon', 'player-2', 'New Dragon', 'classic', 'COMMON', 'ROSTER', 0)`,
+  ).run();
+  assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get('player-2')?.wallet_version, 1);
+  assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE id = ?').get('new-dragon')?.dragon_version, 1);
+
+  assert.throws(() => db.prepare('UPDATE player_wallets SET wallet_version = 0 WHERE player_id = ?').run('player-1'));
+  assert.throws(() => db.prepare('UPDATE player_wallets SET wallet_version = 1.5 WHERE player_id = ?').run('player-1'));
+  assert.throws(() => db.prepare('UPDATE player_dragons SET dragon_version = 0 WHERE id = ?').run('legacy-dragon'));
+  assert.throws(() => db.prepare('UPDATE player_dragons SET dragon_version = 1.5 WHERE id = ?').run('legacy-dragon'));
+  assert.equal(count(db, 'wallet_ledger'), 0);
+  assert.equal(count(db, 'operation_receipts'), 0);
   db.close();
 });
 

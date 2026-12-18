@@ -17,6 +17,7 @@ const migrations = [
   readFileSync(join(root, 'migrations/d1/0006_player_dragon_collection_kind.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0007_player_dragon_collection_position.sql'), 'utf8'),
   readFileSync(join(root, 'migrations/d1/0008_player_egg_board.sql'), 'utf8'),
+  readFileSync(join(root, 'migrations/d1/0009_player_aggregate_versions.sql'), 'utf8'),
 ].join('\n');
 
 function createDb(): DatabaseSync {
