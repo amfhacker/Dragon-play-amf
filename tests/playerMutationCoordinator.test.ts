@@ -231,6 +231,30 @@ test('concurrent writers for the same aggregate allow one winner and roll back t
   db.close();
 });
 
+test('optional player watermark CAS rejects a stale expectedStateVersion without partial writes', async () => {
+  const db = createDb();
+  const d1 = createD1(db);
+  await preparePlayerDomains(d1, db);
+  const first = plan(d1, {
+    operationId: 'watermark-cas-first-writer',
+    expectedPlayerStateVersion: 0,
+    writes: [{ domain: 'feedProgress', statement: feedProgressWrite(d1, 1), expectedChanges: 1 }],
+  });
+  assert.deepEqual(await runPlayerMutationCoordinator(d1, first), { kind: 'committed', result: first.result });
+
+  const stale = plan(d1, {
+    operationId: 'watermark-cas-stale-writer',
+    expectedPlayerStateVersion: 0,
+    writes: [{ domain: 'eggBoard', statement: eggBoardWrite(d1, 1), expectedChanges: 1 }],
+  });
+  await assert.rejects(runPlayerMutationCoordinator(d1, stale));
+  assert.equal(db.prepare('SELECT board_version FROM player_egg_boards WHERE player_id = ?').get('player-1')?.board_version, 1);
+  assert.equal(db.prepare('SELECT progress_version FROM player_feed_progress WHERE player_id = ?').get('player-1')?.progress_version, 2);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts').get()?.count, 1);
+  db.close();
+});
+
 test('coordinator rejects operation ID reuse with a different payload without changing state', async () => {
   const db = createDb();
   const d1 = createD1(db);

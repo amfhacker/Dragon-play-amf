@@ -55,8 +55,9 @@ function makeDatabase(): DatabaseSync {
   return db;
 }
 
-function makeD1(db: DatabaseSync): D1Database {
+function makeD1(db: DatabaseSync, beforeNextBatch?: () => void): D1Database {
   let batchQueue = Promise.resolve();
+  let beforeNextBatchAction = beforeNextBatch;
   function prepare(query: string): D1PreparedStatement {
     let values: D1Value[] = [];
     const statement: D1PreparedStatement = {
@@ -77,6 +78,9 @@ function makeD1(db: DatabaseSync): D1Database {
     prepare,
     async batch<T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
       const execute = async () => {
+        const beforeBatch = beforeNextBatchAction;
+        beforeNextBatchAction = undefined;
+        beforeBatch?.();
         db.exec('BEGIN');
         try {
           const results: D1Result<T>[] = [];
@@ -344,6 +348,40 @@ test('feed intent debits D1 once, advances the owned dragon, and replays an iden
     'SELECT progress_version, total_feeds, hearts, battle_pass_xp FROM player_feed_progress WHERE player_id = ? LIMIT 1',
   ).get(owner.playerId) as { progress_version: number; total_feeds: number; hearts: number; battle_pass_xp: number };
   assert.deepEqual({ ...savedProgress }, { progress_version: 1, total_feeds: 1, hearts: 308, battle_pass_xp: 3 });
+  assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 2);
+  assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 2);
+  const storedReceipt = JSON.parse(String(db.prepare(
+    'SELECT result_json FROM operation_receipts WHERE player_id = ? AND operation_id = ? LIMIT 1',
+  ).get(owner.playerId, body.operationId)?.result_json)) as {
+    coordinator: string;
+    domainVersionsBefore: Record<string, number>;
+    domainVersionsAfter: Record<string, number>;
+    result: unknown;
+  };
+  assert.equal(storedReceipt.coordinator, 'player.mutation.coordinator.v1');
+  assert.deepEqual(storedReceipt.domainVersionsBefore, {
+    [`wallet:${owner.playerId}`]: 1,
+    [`dragon:${dragonId}`]: 1,
+    [`feedProgress:${owner.playerId}`]: 0,
+  });
+  assert.deepEqual(storedReceipt.domainVersionsAfter, {
+    [`wallet:${owner.playerId}`]: 2,
+    [`dragon:${dragonId}`]: 2,
+    [`feedProgress:${owner.playerId}`]: 1,
+  });
+  assert.deepEqual(storedReceipt.result, first.receipt);
+  const legacyResultJson = JSON.stringify(storedReceipt.result);
+  assert.ok(legacyResultJson);
+  db.prepare('UPDATE operation_receipts SET result_json = ? WHERE player_id = ? AND operation_id = ?')
+    .run(legacyResultJson, owner.playerId, body.operationId);
+  const legacyReplayResponse = await feedRequest(env, owner.cookie, body);
+  assert.equal(legacyReplayResponse.status, 200);
+  const legacyReplay = await legacyReplayResponse.json() as typeof first;
+  assert.equal(legacyReplay.replayed, true);
+  assert.deepEqual(legacyReplay.receipt, first.receipt);
+  assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 2);
+  assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 2);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND operation_id = ?').get(owner.playerId, body.operationId)?.count, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM player_state_sections WHERE player_id = ?').get(owner.playerId)?.count, 0);
   const restoredResponse = await worker.fetch(new Request(`${URL}/api/player/core-state`, {
     headers: { cookie: `${COOKIE_NAME}=${owner.cookie}` },
@@ -431,6 +469,26 @@ test('feed intent updates owned counters inside existing canonical stats and com
   assert.equal(Number(db.prepare(
     "SELECT state_version FROM player_state_sections WHERE player_id = ? AND section_key = 'competition' LIMIT 1",
   ).get(owner.playerId)?.state_version), 7);
+  const storedReceipt = JSON.parse(String(db.prepare(
+    'SELECT result_json FROM operation_receipts WHERE player_id = ? AND operation_id = ? LIMIT 1',
+  ).get(owner.playerId, 'feed-canonical-sections-0001')?.result_json)) as {
+    domainVersionsBefore: Record<string, number>;
+    domainVersionsAfter: Record<string, number>;
+  };
+  assert.deepEqual(storedReceipt.domainVersionsBefore, {
+    [`wallet:${owner.playerId}`]: 1,
+    [`dragon:${dragonId}`]: 1,
+    [`feedProgress:${owner.playerId}`]: 0,
+    'projection:stats': 3,
+    'projection:competition': 6,
+  });
+  assert.deepEqual(storedReceipt.domainVersionsAfter, {
+    [`wallet:${owner.playerId}`]: 2,
+    [`dragon:${dragonId}`]: 2,
+    [`feedProgress:${owner.playerId}`]: 1,
+    'projection:stats': 4,
+    'projection:competition': 7,
+  });
 
   const restored = await worker.fetch(new Request(`${URL}/api/player/core-state`, {
     headers: { cookie: `${COOKIE_NAME}=${owner.cookie}` },
@@ -439,6 +497,88 @@ test('feed intent updates owned counters inside existing canonical stats and com
   const result = await restored.json() as { coreState: { feedProgress: { totalFeeds: number; hearts: number; battlePassXp: number } } };
   assert.deepEqual(result.coreState.feedProgress, { totalFeeds: 1, hearts: 308, battlePassXp: 3, progressVersion: 1 });
   db.close();
+});
+
+test('feed intent local wallet and dragon CAS conflicts preserve the competing aggregate and roll back feed writes', async () => {
+  for (const staleDomain of ['wallet', 'dragon'] as const) {
+    const db = makeDatabase();
+    const bootstrapEnv = makeEnv(makeD1(db));
+    const owner = await createPlayer(bootstrapEnv, staleDomain === 'wallet' ? 918270033 : 918270034);
+    const dragonId = String(db.prepare(
+      'SELECT id FROM player_dragons WHERE player_id = ? AND slot_index = 0 LIMIT 1',
+    ).get(owner.playerId)?.id);
+    const env = makeEnv(makeD1(db, () => {
+      if (staleDomain === 'wallet') {
+        db.prepare('UPDATE player_wallets SET corn_units = corn_units - 1, wallet_version = wallet_version + 1 WHERE player_id = ?')
+          .run(owner.playerId);
+      } else {
+        const currentPayload = JSON.parse(String(db.prepare(
+          'SELECT payload_json FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1',
+        ).get(owner.playerId, dragonId)?.payload_json)) as Record<string, unknown>;
+        db.prepare('UPDATE player_dragons SET payload_json = ?, dragon_version = dragon_version + 1 WHERE player_id = ? AND id = ?')
+          .run(JSON.stringify({ ...currentPayload, concurrentMarker: true }), owner.playerId, dragonId);
+      }
+    }));
+    const operationId = `feed-stale-${staleDomain}-version-001`;
+    const response = await feedRequest(env, owner.cookie, { operationId, expectedStateVersion: 0, dragonId });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json() as { error: string }).error, 'state_conflict');
+    assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get(owner.playerId)?.state_version ?? 0, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM player_feed_progress WHERE player_id = ?').get(owner.playerId)?.count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND operation_id = ?').get(owner.playerId, operationId)?.count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, operationId)?.count, 0);
+    if (staleDomain === 'wallet') {
+      assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 479);
+      assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 2);
+      assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 1);
+    } else {
+      assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 480);
+      assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 1);
+      const preservedDragon = JSON.parse(String(db.prepare(
+        'SELECT payload_json FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1',
+      ).get(owner.playerId, dragonId)?.payload_json)) as { feedsProgress: number; concurrentMarker: boolean };
+      assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 2);
+      assert.equal(preservedDragon.feedsProgress, 0);
+      assert.equal(preservedDragon.concurrentMarker, true);
+    }
+    db.close();
+  }
+});
+
+test('feed intent rolls back an earlier stats projection when either projection CAS is stale', async () => {
+  for (const staleSection of ['stats', 'competition'] as const) {
+    const db = makeDatabase();
+    const bootstrapEnv = makeEnv(makeD1(db));
+    const owner = await createPlayer(bootstrapEnv, staleSection === 'stats' ? 918270035 : 918270036);
+    const dragonId = String(db.prepare(
+      'SELECT id FROM player_dragons WHERE player_id = ? AND slot_index = 0 LIMIT 1',
+    ).get(owner.playerId)?.id);
+    const sections = splitGameState(createInitialGameState());
+    db.prepare('INSERT INTO player_state_sections (player_id, section_key, state_version, data_json) VALUES (?, \'stats\', 3, ?)')
+      .run(owner.playerId, JSON.stringify(sections.stats));
+    db.prepare('INSERT INTO player_state_sections (player_id, section_key, state_version, data_json) VALUES (?, \'competition\', 6, ?)')
+      .run(owner.playerId, JSON.stringify(sections.competition));
+    const env = makeEnv(makeD1(db, () => {
+      db.prepare('UPDATE player_state_sections SET state_version = state_version + 1 WHERE player_id = ? AND section_key = ?')
+        .run(owner.playerId, staleSection);
+    }));
+    const operationId = `feed-stale-projection-${staleSection}-001`;
+    const response = await feedRequest(env, owner.cookie, { operationId, expectedStateVersion: 0, dragonId });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json() as { error: string }).error, 'state_conflict');
+    assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 480);
+    assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 1);
+    assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM player_feed_progress WHERE player_id = ?').get(owner.playerId)?.count, 0);
+    assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get(owner.playerId)?.state_version ?? 0, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND operation_id = ?').get(owner.playerId, operationId)?.count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, operationId)?.count, 0);
+    assert.equal(db.prepare("SELECT state_version FROM player_state_sections WHERE player_id = ? AND section_key = 'stats'").get(owner.playerId)?.state_version, staleSection === 'stats' ? 4 : 3);
+    assert.equal(db.prepare("SELECT state_version FROM player_state_sections WHERE player_id = ? AND section_key = 'competition'").get(owner.playerId)?.state_version, staleSection === 'competition' ? 7 : 6);
+    const savedStats = JSON.parse(String(db.prepare("SELECT data_json FROM player_state_sections WHERE player_id = ? AND section_key = 'stats'").get(owner.playerId)?.data_json));
+    assert.deepEqual(savedStats, sections.stats);
+    db.close();
+  }
 });
 
 test('feed intent grants the server-defined completion XP once at the level boundary', async () => {
@@ -486,10 +626,46 @@ test('feed intent rolls back wallet, dragon, progress, state version, and receip
   }));
   assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ? LIMIT 1').get(owner.playerId)?.corn_units, 480);
   assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ? LIMIT 1').get(owner.playerId)?.state_version ?? 0, 0);
+  assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 1);
+  assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND reason = \'dragon feeding\'').get(owner.playerId)?.count, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, 'feed-batch-failure-0001')?.count, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM player_feed_progress WHERE player_id = ?').get(owner.playerId)?.count, 0);
   const payload = JSON.parse(String(db.prepare('SELECT payload_json FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1').get(owner.playerId, dragonId)?.payload_json)) as { feedsProgress: number };
+  assert.equal(payload.feedsProgress, 0);
+  db.close();
+});
+
+test('feed intent rejects a stale feed-progress CAS and rolls back every other domain write', async () => {
+  const db = makeDatabase();
+  const bootstrapEnv = makeEnv(makeD1(db));
+  const owner = await createPlayer(bootstrapEnv, 918270032);
+  const dragonId = String(db.prepare(
+    'SELECT id FROM player_dragons WHERE player_id = ? AND slot_index = 0 LIMIT 1',
+  ).get(owner.playerId)?.id);
+  db.prepare(
+    `INSERT INTO player_feed_progress (player_id, progress_version, total_feeds, hearts, battle_pass_xp)
+     VALUES (?, 1, 0, 300, 0)`,
+  ).run(owner.playerId);
+  const env = makeEnv(makeD1(db, () => {
+    db.prepare('UPDATE player_feed_progress SET progress_version = 2 WHERE player_id = ?').run(owner.playerId);
+  }));
+
+  const response = await feedRequest(env, owner.cookie, {
+    operationId: 'feed-stale-progress-version-001', expectedStateVersion: 0, dragonId,
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { error: string }).error, 'state_conflict');
+  assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 480);
+  assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 1);
+  assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 1);
+  assert.equal(db.prepare('SELECT progress_version FROM player_feed_progress WHERE player_id = ?').get(owner.playerId)?.progress_version, 2);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get(owner.playerId)?.state_version ?? 0, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND reason = \'dragon feeding\'').get(owner.playerId)?.count, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?').get(owner.playerId, 'feed-stale-progress-version-001')?.count, 0);
+  const payload = JSON.parse(String(db.prepare(
+    'SELECT payload_json FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1',
+  ).get(owner.playerId, dragonId)?.payload_json)) as { feedsProgress: number };
   assert.equal(payload.feedsProgress, 0);
   db.close();
 });
@@ -573,6 +749,9 @@ test('feed intent rejects client reward claims, insufficient energy, and concurr
   assert.deepEqual(attempts.map((result) => result.status).sort(), [200, 409]);
   assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.corn_units, 9);
   assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get(owner.playerId)?.state_version, 1);
+  assert.equal(db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get(owner.playerId)?.wallet_version, 2);
+  assert.equal(db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ?').get(owner.playerId, dragonId)?.dragon_version, 2);
+  assert.equal(db.prepare('SELECT progress_version FROM player_feed_progress WHERE player_id = ?').get(owner.playerId)?.progress_version, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND currency_code = \'CORN\'').get(owner.playerId)?.count, 2);
   db.close();
 });

@@ -1,4 +1,5 @@
 import type { D1Database } from './types.ts';
+import { runPlayerMutationCoordinator, type CoordinatedDomainWrite } from './playerMutationCoordinator.ts';
 import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
 import { PLAYER_SECTION_SCHEMA_VERSION } from './playerSections.ts';
 
@@ -22,6 +23,7 @@ const RARITY_MULTIPLIER: Record<string, number> = {
 interface FeedRow {
   state_version: number;
   corn_units: number;
+  wallet_version: number;
   dragon_id: string;
   name: string;
   skin: string;
@@ -31,6 +33,7 @@ interface FeedRow {
   collection_kind: 'ROSTER' | 'CUSTOMIZED_VAULT' | 'UNCLASSIFIED';
   slot_index: number | null;
   payload_json: string;
+  dragon_version: number;
 }
 
 interface ReceiptRow {
@@ -148,7 +151,22 @@ function parseObject(serialized: string): Record<string, unknown> | null {
 function replayReceipt(row: ReceiptRow, payloadHash: string): FeedReceipt | null {
   if (row.operation_type !== OPERATION_TYPE) return null;
   try {
-    const receipt = JSON.parse(row.result_json) as Partial<FeedReceipt>;
+    const stored = parseObject(row.result_json);
+    if (!stored) return null;
+    let receiptData = stored;
+    if (stored.coordinator !== undefined) {
+      const validVersionMap = (value: unknown): boolean => value !== null && typeof value === 'object' &&
+        !Array.isArray(value) && Object.entries(value).every(([domain, version]) =>
+          domain.length > 0 && domain.length <= 80 && Number.isSafeInteger(version) && Number(version) >= 0,
+        );
+      if (stored.coordinator !== 'player.mutation.coordinator.v1' ||
+          stored.operationType !== OPERATION_TYPE || stored.payloadHash !== payloadHash ||
+          !validVersionMap(stored.domainVersionsBefore) || !validVersionMap(stored.domainVersionsAfter)) return null;
+      const result = stored.result;
+      if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+      receiptData = result as Record<string, unknown>;
+    }
+    const receipt = receiptData as Partial<FeedReceipt>;
     if (
       receipt.payloadHash !== payloadHash ||
       !Number.isSafeInteger(receipt.stateVersion) ||
@@ -179,9 +197,9 @@ export async function feedDragon(
   }
 
   const row = await db.prepare(
-    `SELECT COALESCE(m.state_version, 0) AS state_version, w.corn_units,
+    `SELECT COALESCE(m.state_version, 0) AS state_version, w.corn_units, w.wallet_version,
             d.id AS dragon_id, d.name, d.skin, d.rarity, d.level, d.size_tier, d.collection_kind,
-            d.slot_index, d.payload_json
+            d.slot_index, d.payload_json, d.dragon_version
        FROM players p
        JOIN player_wallets w ON w.player_id = p.id
        JOIN player_dragons d ON d.player_id = p.id
@@ -190,6 +208,11 @@ export async function feedDragon(
       LIMIT 1`,
   ).bind(input.playerId, input.dragonId).first<FeedRow>();
   if (!row) return { kind: 'not_found' };
+  const walletVersion = integer(row.wallet_version, -1);
+  const dragonVersion = integer(row.dragon_version, -1);
+  if (walletVersion === null || walletVersion < 1 || dragonVersion === null || dragonVersion < 1) {
+    return { kind: 'invalid_dragon_state' };
+  }
   if (Number(row.state_version) !== input.expectedStateVersion) {
     return { kind: 'conflict', stateVersion: Number(row.state_version) };
   }
@@ -321,110 +344,150 @@ export async function feedDragon(
       battlePassXp: battlePassXp + battlePassXpGain,
     },
   };
-  const resultJson = JSON.stringify(receipt);
-  const marker = `EXISTS (
-    SELECT 1 FROM player_state_meta
-     WHERE player_id = ? AND state_version = ? AND last_operation_id = ? AND last_payload_hash = ?
-  )`;
-  const noReceipt = `NOT EXISTS (
-    SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?
-  )`;
-  const markerBinds = [input.playerId, stateVersion, input.operationId, payloadHash] as const;
-  const noReceiptBinds = [input.playerId, input.operationId] as const;
   const statsVersion = statsSection?.state_version ?? 0;
   const competitionVersion = competitionSection?.state_version ?? 0;
   const statsSchemaVersion = statsSection?.schema_version ?? 0;
   const competitionSchemaVersion = competitionSection?.schema_version ?? 0;
-
-  const results = await db.batch([
-    db.prepare(
-      `INSERT INTO player_state_meta (player_id, state_version)
-       VALUES (?, 0) ON CONFLICT(player_id) DO NOTHING`,
-    ).bind(input.playerId),
-    db.prepare(
-      `UPDATE player_state_meta
-          SET state_version = state_version + 1, last_operation_id = ?, last_payload_hash = ?,
-              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE player_id = ? AND state_version = ?
-          AND ((? = 0 AND NOT EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'stats'
-               )) OR EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'stats' AND state_version = ? AND schema_version = ?
-               ))
-          AND ((? = 0 AND NOT EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'competition'
-               )) OR EXISTS (
-                 SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'competition' AND state_version = ? AND schema_version = ?
-               ))`,
-    ).bind(input.operationId, payloadHash, input.playerId, input.expectedStateVersion,
-      statsVersion, input.playerId, input.playerId, statsVersion, statsSchemaVersion,
-      competitionVersion, input.playerId, input.playerId, competitionVersion, competitionSchemaVersion),
-    db.prepare(
-      `UPDATE player_wallets SET corn_units = corn_units - ?,
-              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE player_id = ? AND corn_units >= ? AND ${marker} AND ${noReceipt}`,
-    ).bind(energyCost, input.playerId, energyCost, ...markerBinds, ...noReceiptBinds),
-    db.prepare(
-      `UPDATE player_dragons SET payload_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE id = ? AND player_id = ? AND ${marker} AND ${noReceipt}`,
-    ).bind(JSON.stringify(nextPayload), input.dragonId, input.playerId, ...markerBinds, ...noReceiptBinds),
-    db.prepare(
-      `INSERT INTO player_feed_progress
-         (player_id, progress_version, total_feeds, hearts, battle_pass_xp)
-       SELECT ?, ?, ?, ?, ? WHERE ${marker} AND ${noReceipt}
-       ON CONFLICT(player_id) DO UPDATE SET
-         progress_version = excluded.progress_version, total_feeds = excluded.total_feeds,
-         hearts = excluded.hearts, battle_pass_xp = excluded.battle_pass_xp,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE player_feed_progress.progress_version = ?`,
-    ).bind(input.playerId, progressVersion + 1, totalFeeds + 1, hearts + heartsGain,
-      battlePassXp + battlePassXpGain, ...markerBinds, ...noReceiptBinds, progressVersion),
-    db.prepare(
-      `UPDATE player_state_sections
-          SET state_version = ?, schema_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE player_id = ? AND section_key = 'stats' AND state_version = ? AND schema_version = ?
-          AND ${marker} AND ${noReceipt}`,
-    ).bind(statsVersion + 1, statsSchemaVersion, JSON.stringify(nextStatsData), input.playerId, statsVersion, statsSchemaVersion, ...markerBinds, ...noReceiptBinds),
-    db.prepare(
-      `UPDATE player_state_sections
-          SET state_version = ?, schema_version = ?, data_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-        WHERE player_id = ? AND section_key = 'competition' AND state_version = ? AND schema_version = ?
-          AND ${marker} AND ${noReceipt}`,
-    ).bind(competitionVersion + 1, competitionSchemaVersion, JSON.stringify(nextCompetitionData), input.playerId, competitionVersion, competitionSchemaVersion, ...markerBinds, ...noReceiptBinds),
-    db.prepare(
+  const walletDomain = `wallet:${input.playerId}`;
+  const dragonDomain = `dragon:${input.dragonId}`;
+  const progressDomain = `feedProgress:${input.playerId}`;
+  const expectedVersions: Record<string, number> = {
+    [walletDomain]: walletVersion,
+    [dragonDomain]: dragonVersion,
+    [progressDomain]: progressVersion,
+  };
+  const domainVersionsAfter: Record<string, number> = {
+    ...expectedVersions,
+    [walletDomain]: walletVersion + 1,
+    [dragonDomain]: dragonVersion + 1,
+    [progressDomain]: progressVersion + 1,
+  };
+  const writes: CoordinatedDomainWrite[] = [
+    {
+      domain: walletDomain,
+      statement: db.prepare(
+        `UPDATE player_wallets SET corn_units = corn_units - ?, wallet_version = wallet_version + 1,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          WHERE player_id = ? AND wallet_version = ? AND corn_units >= ?`,
+      ).bind(energyCost, input.playerId, walletVersion, energyCost),
+      expectedChanges: 1,
+    },
+    {
+      domain: dragonDomain,
+      statement: db.prepare(
+        `UPDATE player_dragons SET payload_json = ?, dragon_version = dragon_version + 1,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          WHERE id = ? AND player_id = ? AND dragon_version = ?`,
+      ).bind(JSON.stringify(nextPayload), input.dragonId, input.playerId, dragonVersion),
+      expectedChanges: 1,
+    },
+    {
+      domain: progressDomain,
+      statement: db.prepare(
+        `INSERT INTO player_feed_progress
+           (player_id, progress_version, total_feeds, hearts, battle_pass_xp)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(player_id) DO UPDATE SET
+           progress_version = excluded.progress_version, total_feeds = excluded.total_feeds,
+           hearts = excluded.hearts, battle_pass_xp = excluded.battle_pass_xp,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE player_feed_progress.progress_version = ?`,
+      ).bind(input.playerId, progressVersion + 1, totalFeeds + 1, hearts + heartsGain,
+        battlePassXp + battlePassXpGain, progressVersion),
+      expectedChanges: 1,
+    },
+  ];
+  if (statsSection && nextStatsData) {
+    const projectionDomain = 'projection:stats';
+    expectedVersions[projectionDomain] = statsVersion;
+    domainVersionsAfter[projectionDomain] = statsVersion + 1;
+    writes.push({
+      domain: projectionDomain,
+      statement: db.prepare(
+        `UPDATE player_state_sections
+            SET state_version = state_version + 1, schema_version = ?, data_json = ?,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          WHERE player_id = ? AND section_key = 'stats' AND state_version = ? AND schema_version = ?`,
+      ).bind(statsSchemaVersion, JSON.stringify(nextStatsData), input.playerId, statsVersion, statsSchemaVersion),
+      expectedChanges: 1,
+    });
+  }
+  if (competitionSection && nextCompetitionData) {
+    const projectionDomain = 'projection:competition';
+    expectedVersions[projectionDomain] = competitionVersion;
+    domainVersionsAfter[projectionDomain] = competitionVersion + 1;
+    writes.push({
+      domain: projectionDomain,
+      statement: db.prepare(
+        `UPDATE player_state_sections
+            SET state_version = state_version + 1, schema_version = ?, data_json = ?,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+          WHERE player_id = ? AND section_key = 'competition' AND state_version = ? AND schema_version = ?`,
+      ).bind(competitionSchemaVersion, JSON.stringify(nextCompetitionData), input.playerId, competitionVersion, competitionSchemaVersion),
+      expectedChanges: 1,
+    });
+  }
+  writes.push({
+    domain: walletDomain,
+    statement: db.prepare(
       `INSERT INTO wallet_ledger
          (player_id, currency_code, amount_units, balance_after_units, operation_id, reason, reference_type, reference_id)
        SELECT ?, 'CORN', ?, ?, ?, 'dragon feeding', 'dragon', ?
-        WHERE ${marker} AND ${noReceipt}
-          AND EXISTS (SELECT 1 FROM player_wallets WHERE player_id = ? AND corn_units = ?)`,
+        WHERE EXISTS (
+          SELECT 1 FROM player_wallets
+           WHERE player_id = ? AND corn_units = ? AND wallet_version = ?
+        )`,
     ).bind(input.playerId, -energyCost, currentCorn - energyCost, input.operationId, input.dragonId,
-      ...markerBinds, ...noReceiptBinds, input.playerId, currentCorn - energyCost),
-    db.prepare(
-      `INSERT INTO operation_receipts (player_id, operation_id, operation_type, result_json)
-       SELECT ?, ?, ?, ? WHERE ${marker}
-         AND EXISTS (SELECT 1 FROM player_wallets WHERE player_id = ? AND corn_units = ?)
-         AND EXISTS (SELECT 1 FROM player_dragons WHERE id = ? AND player_id = ? AND payload_json = ?)`,
-    ).bind(input.playerId, input.operationId, OPERATION_TYPE, resultJson, ...markerBinds,
-      input.playerId, currentCorn - energyCost, input.dragonId, input.playerId, JSON.stringify(nextPayload)),
-  ]);
+      input.playerId, currentCorn - energyCost, walletVersion + 1),
+    expectedChanges: 1,
+  });
 
-  if (results[1]?.meta.changes === 1) {
-    if (results[2]?.meta.changes !== 1 || results[3]?.meta.changes !== 1 ||
-        results[4]?.meta.changes !== 1 || results[5]?.meta.changes !== (statsSection ? 1 : 0) ||
-        results[6]?.meta.changes !== (competitionSection ? 1 : 0) ||
-        results[7]?.meta.changes !== 1 || results[8]?.meta.changes !== 1) {
-      throw new Error('FEED_DRAGON_ATOMIC_WRITE_INVARIANT_FAILED');
-    }
-    return { kind: 'committed', receipt };
+  const coordinatorResult = {
+    ...receipt,
+    wallet: { ...receipt.wallet },
+    dragon: { ...receipt.dragon },
+    progress: { ...receipt.progress },
+  };
+  let outcome;
+  try {
+    outcome = await runPlayerMutationCoordinator(db, {
+      playerId: input.playerId,
+      operationId: input.operationId,
+      operationType: OPERATION_TYPE,
+      payloadHash,
+      result: coordinatorResult,
+      expectedPlayerStateVersion: input.expectedStateVersion,
+      expectedVersions,
+      domainVersionsAfter,
+      writes,
+    });
+  } catch (error) {
+    const [latestMeta, latestWallet, latestDragon, latestProgress, latestStats, latestCompetition] = await Promise.all([
+      db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ? LIMIT 1')
+        .bind(input.playerId).first<{ state_version: number }>(),
+      db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ? LIMIT 1')
+        .bind(input.playerId).first<{ wallet_version: number }>(),
+      db.prepare('SELECT dragon_version FROM player_dragons WHERE player_id = ? AND id = ? LIMIT 1')
+        .bind(input.playerId, input.dragonId).first<{ dragon_version: number }>(),
+      readFeedProgress(db, input.playerId),
+      readSection(db, input.playerId, 'stats'),
+      readSection(db, input.playerId, 'competition'),
+    ]);
+    const latestStateVersion = Number(latestMeta?.state_version ?? 0);
+    const sectionToken = (section: SectionRow | null): string | null => section
+      ? `${section.state_version}:${section.schema_version}`
+      : null;
+    const expectedStatsToken = sectionToken(statsSection);
+    const expectedCompetitionToken = sectionToken(competitionSection);
+    const changedSinceRead = latestStateVersion !== input.expectedStateVersion ||
+      Number(latestWallet?.wallet_version ?? 0) !== walletVersion ||
+      Number(latestDragon?.dragon_version ?? 0) !== dragonVersion ||
+      Number(latestProgress?.progress_version ?? 0) !== progressVersion ||
+      sectionToken(latestStats) !== expectedStatsToken ||
+      sectionToken(latestCompetition) !== expectedCompetitionToken;
+    if (changedSinceRead) return { kind: 'conflict', stateVersion: latestStateVersion };
+    throw error;
   }
-
-  const racedReceipt = await findReceipt(db, input.playerId, input.operationId);
-  if (racedReceipt) {
-    const replayed = replayReceipt(racedReceipt, payloadHash);
-    return replayed ? { kind: 'replayed', receipt: replayed } : { kind: 'operation_id_reused' };
-  }
-  const latest = await db.prepare(
-    `SELECT state_version FROM player_state_meta WHERE player_id = ? LIMIT 1`,
-  ).bind(input.playerId).first<{ state_version: number }>();
-  return { kind: 'conflict', stateVersion: Number(latest?.state_version ?? 0) };
+  if (outcome.kind === 'operation_id_reused') return { kind: 'operation_id_reused' };
+  return { kind: outcome.kind, receipt: outcome.result as FeedReceipt };
 }

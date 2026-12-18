@@ -22,6 +22,8 @@ export interface PlayerMutationPlan<T extends JsonValue = JsonValue> {
   operationType: string;
   payloadHash: string;
   result: T;
+  /** Optional legacy/global watermark CAS; domain-local intents need not serialize unrelated aggregates. */
+  expectedPlayerStateVersion?: number;
   /** Versions read by the trusted intent for every relevant aggregate. */
   expectedVersions: DomainVersionMap;
   /** Expected snapshot after commit: written domains advance once; read-only domains stay stable. */
@@ -115,6 +117,10 @@ function validatePlan(input: PlayerMutationPlan): void {
   if (!input.operationId || input.operationId.length > 128) throw new Error('PLAYER_MUTATION_INVALID_OPERATION_ID');
   if (!input.operationType || input.operationType.length > 80) throw new Error('PLAYER_MUTATION_INVALID_OPERATION_TYPE');
   if (!HASH_PATTERN.test(input.payloadHash)) throw new Error('PLAYER_MUTATION_INVALID_PAYLOAD_HASH');
+  if (input.expectedPlayerStateVersion !== undefined &&
+      (!Number.isSafeInteger(input.expectedPlayerStateVersion) || input.expectedPlayerStateVersion < 0)) {
+    throw new Error('PLAYER_MUTATION_INVALID_PLAYER_STATE_VERSION');
+  }
   if (!Array.isArray(input.writes) || input.writes.length === 0) throw new Error('PLAYER_MUTATION_EMPTY_WRITE_SET');
   if (!isDomainVersionMap(input.expectedVersions) || !isDomainVersionMap(input.domainVersionsAfter)) {
     throw new Error('PLAYER_MUTATION_INVALID_EXPECTED_VERSIONS');
@@ -174,15 +180,20 @@ export async function runPlayerMutationCoordinator<T extends JsonValue>(
     db.prepare(
       `INSERT INTO player_state_meta (player_id, state_version, last_operation_id, last_payload_hash)
        SELECT ?, 1, ?, ?
-        WHERE NOT EXISTS (SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?)
+        WHERE (? IS NULL OR ? = 0)
+          AND NOT EXISTS (SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?)
        ON CONFLICT(player_id) DO UPDATE SET
          state_version = player_state_meta.state_version + 1,
          last_operation_id = excluded.last_operation_id,
          last_payload_hash = excluded.last_payload_hash,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE NOT EXISTS (SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?)`,
+       WHERE (? IS NULL OR player_state_meta.state_version = ?)
+         AND NOT EXISTS (SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?)`,
     ).bind(input.playerId, input.operationId, input.payloadHash,
-      input.playerId, input.operationId, input.playerId, input.operationId),
+      input.expectedPlayerStateVersion ?? null, input.expectedPlayerStateVersion ?? null,
+      input.playerId, input.operationId,
+      input.expectedPlayerStateVersion ?? null, input.expectedPlayerStateVersion ?? null,
+      input.playerId, input.operationId),
     invariantFailureGuard(db, 1),
   ];
 
