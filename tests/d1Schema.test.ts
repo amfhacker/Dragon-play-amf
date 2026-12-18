@@ -973,6 +973,13 @@ test('egg-board move intent is idempotent, rejects reused IDs and invalid game m
   assert.equal(afterMove.snapshot?.grid[6]?.item, 'grapes');
   assert.equal(afterMove.snapshot?.grid[13]?.item, 'egg_1');
   assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
+  const receiptRow = db.prepare('SELECT result_json FROM operation_receipts WHERE operation_id = ?')
+    .get(input.operationId) as { result_json: string };
+  const receiptEnvelope = JSON.parse(receiptRow.result_json) as Record<string, unknown>;
+  assert.equal(receiptEnvelope.coordinator, 'player.mutation.coordinator.v1');
+  assert.deepEqual(receiptEnvelope.domainVersionsBefore, { eggBoard: 1 });
+  assert.deepEqual(receiptEnvelope.domainVersionsAfter, { eggBoard: 2 });
+  assert.deepEqual(receiptEnvelope.result, { boardVersion: 2, fromIndex: 6, toIndex: 13 });
 
   assert.deepEqual(await movePlayerEggCell(d1, input), {
     kind: 'replayed', receipt: { boardVersion: 2, fromIndex: 6, toIndex: 13 },
@@ -1021,6 +1028,28 @@ test('egg-board move intent allows exactly one same-version concurrent writer', 
   db.close();
 });
 
+test('egg-board move intent replays a matching operation ID submitted concurrently', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  const input = {
+    playerId: 'player-1', operationId: 'egg-move-replay-race-0001',
+    expectedBoardVersion: 1, fromIndex: 6, toIndex: 13,
+  };
+
+  const results = await Promise.all([
+    movePlayerEggCell(d1, input),
+    movePlayerEggCell(d1, input),
+  ]);
+  assert.deepEqual(results.map((result) => result.kind).sort(), ['moved', 'replayed']);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
+    .get('player-1')?.state_version, 1);
+  db.close();
+});
+
 test('egg-board move intent batch failure rolls back board version, both cells, and receipt', async () => {
   const db = createDb();
   addPlayer(db);
@@ -1033,7 +1062,7 @@ test('egg-board move intent batch failure rolls back board version, both cells, 
       try {
         const results: D1Result<T>[] = [];
         for (const [index, statement] of statements.entries()) {
-          if (index === 2) throw new Error('injected egg move batch failure');
+          if (index === 6) throw new Error('injected egg move failure after board CAS');
           results.push(await statement.run<T>());
         }
         db.exec('COMMIT');
@@ -1048,7 +1077,7 @@ test('egg-board move intent batch failure rolls back board version, both cells, 
   await assert.rejects(movePlayerEggCell(failingD1, {
     playerId: 'player-1', operationId: 'egg-move-rollback-0001',
     expectedBoardVersion: 1, fromIndex: 6, toIndex: 13,
-  }), /injected egg move batch failure/);
+  }), /injected egg move failure after board CAS/);
   const afterFailure = await readPlayerEggBoard(d1, 'player-1');
   assert.equal(afterFailure.snapshot?.boardVersion, 1);
   assert.equal(afterFailure.snapshot?.grid[6]?.item, 'egg_1');

@@ -1,7 +1,9 @@
-import type { D1Database, D1Result } from './types.ts';
+import type { D1Database, D1PreparedStatement } from './types.ts';
 import { readPlayerEggBoard } from './playerEggBoard.ts';
+import { runPlayerMutationCoordinator } from './playerMutationCoordinator.ts';
 
 const OPERATION_TYPE = 'egg-board.move.v1';
+const COORDINATOR_RECEIPT_TYPE = 'player.mutation.coordinator.v1';
 const CELL_COUNT = 30;
 
 export interface EggBoardMoveReceipt {
@@ -35,6 +37,13 @@ function isCellIndex(value: unknown): value is number {
   return isSafeIntegerAtLeast(value, 0) && value < CELL_COUNT;
 }
 
+function isMoveReceipt(value: unknown): value is EggBoardMoveReceipt {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const receipt = value as Partial<EggBoardMoveReceipt>;
+  return isSafeIntegerAtLeast(receipt.boardVersion, 1) &&
+    isCellIndex(receipt.fromIndex) && isCellIndex(receipt.toIndex);
+}
+
 async function hashPayload(payload: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -52,13 +61,22 @@ async function findReceipt(db: D1Database, playerId: string, operationId: string
 function parseReceipt(row: ReceiptRow | null): StoredReceipt | null {
   if (!row || row.operation_type !== OPERATION_TYPE || typeof row.result_json !== 'string') return null;
   try {
-    const value = JSON.parse(row.result_json) as Partial<StoredReceipt>;
+    const raw = JSON.parse(row.result_json) as Record<string, unknown>;
+    if (raw.coordinator === COORDINATOR_RECEIPT_TYPE) {
+      if (typeof raw.payloadHash !== 'string' || !/^[0-9a-f]{64}$/.test(raw.payloadHash) ||
+          !raw.domainVersionsBefore || typeof raw.domainVersionsBefore !== 'object' ||
+          !raw.domainVersionsAfter || typeof raw.domainVersionsAfter !== 'object' ||
+          !isMoveReceipt(raw.result)) return null;
+      return { ...raw.result, payloadHash: raw.payloadHash } as StoredReceipt;
+    }
+
+    // Accept receipts written by the earlier local-only intent format during rollout.
+    const legacy = raw as Partial<StoredReceipt>;
     if (
-      typeof value.payloadHash !== 'string' || !/^[0-9a-f]{64}$/.test(value.payloadHash) ||
-      !isSafeIntegerAtLeast(value.boardVersion, 1) ||
-      !isCellIndex(value.fromIndex) || !isCellIndex(value.toIndex)
+      typeof legacy.payloadHash !== 'string' || !/^[0-9a-f]{64}$/.test(legacy.payloadHash) ||
+      !isMoveReceipt(legacy)
     ) return null;
-    return value as StoredReceipt;
+    return legacy as StoredReceipt;
   } catch {
     return null;
   }
@@ -84,7 +102,7 @@ export async function movePlayerEggCell(
     typeof input.playerId !== 'string' || input.playerId.length === 0 ||
     typeof input.operationId !== 'string' || input.operationId.length < 16 || input.operationId.length > 128 ||
     !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
-    !isSafeIntegerAtLeast(input.expectedBoardVersion, 0) ||
+    !isSafeIntegerAtLeast(input.expectedBoardVersion, 0) || input.expectedBoardVersion === Number.MAX_SAFE_INTEGER ||
     !isCellIndex(input.fromIndex) || !isCellIndex(input.toIndex) ||
     (input.now !== undefined && !isSafeIntegerAtLeast(input.now, 0))
   ) return { kind: 'invalid_request' };
@@ -120,13 +138,6 @@ export async function movePlayerEggCell(
 
   const nextVersion = input.expectedBoardVersion + 1;
   const now = input.now ?? Date.now();
-  const storedReceipt: StoredReceipt = {
-    payloadHash,
-    boardVersion: nextVersion,
-    fromIndex: input.fromIndex,
-    toIndex: input.toIndex,
-  };
-  const resultJson = JSON.stringify(storedReceipt);
   const nextSourceItem = target.item;
   const nextTargetItem = source.item;
   const operationMarker = `EXISTS (
@@ -134,85 +145,56 @@ export async function movePlayerEggCell(
      WHERE player_id = ? AND last_operation_id = ? AND last_payload_hash = ?
   )`;
   const markerBinds = [input.playerId, input.operationId, payloadHash] as const;
-  let results: D1Result[];
-  try {
-    results = await db.batch([
-    db.prepare(
-      `INSERT INTO player_state_meta (player_id, state_version, last_operation_id, last_payload_hash)
-       SELECT ?, 1, ?, ?
-        WHERE NOT EXISTS (
-          SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?
+
+  const boardWrite: D1PreparedStatement = db.prepare(
+    `UPDATE player_egg_boards
+        SET board_version = board_version + 1, updated_at = ?
+      WHERE player_id = ? AND schema_version = 1 AND board_version = ?
+        AND ${operationMarker}
+        AND NOT EXISTS (SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?)
+        AND EXISTS (
+          SELECT 1 FROM player_egg_cells
+           WHERE player_id = ? AND cell_index = ? AND item_type IS ? AND locked = 0
         )
-       ON CONFLICT(player_id) DO UPDATE SET
-         state_version = player_state_meta.state_version + 1,
-         last_operation_id = excluded.last_operation_id,
-         last_payload_hash = excluded.last_payload_hash,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-       WHERE NOT EXISTS (
-         SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?
-       )`,
-    ).bind(input.playerId, input.operationId, payloadHash,
-      input.playerId, input.operationId, input.playerId, input.operationId),
-    db.prepare(
-      `UPDATE player_egg_boards
-          SET board_version = board_version + 1, updated_at = ?
-        WHERE player_id = ? AND schema_version = 1 AND board_version = ?
-          AND ${operationMarker}
-          AND NOT EXISTS (
-            SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?
-          )
-          AND EXISTS (
-            SELECT 1 FROM player_egg_cells
-             WHERE player_id = ? AND cell_index = ? AND item_type IS ? AND locked = 0
-          )
-          AND EXISTS (
-            SELECT 1 FROM player_egg_cells
-             WHERE player_id = ? AND cell_index = ? AND item_type IS ? AND locked = 0
-          )`,
-    ).bind(
-      now, input.playerId, input.expectedBoardVersion,
-      ...markerBinds,
-      input.playerId, input.operationId,
-      input.playerId, input.fromIndex, source.item,
-      input.playerId, input.toIndex, target.item,
-    ),
-    db.prepare(
-      `UPDATE player_egg_cells
-          SET item_type = CASE cell_index WHEN ? THEN ? WHEN ? THEN ? ELSE item_type END
-        WHERE changes() = 1 AND player_id = ? AND cell_index IN (?, ?)
-          AND EXISTS (
-            SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?
-          )
-          AND ${operationMarker}`,
-    ).bind(input.fromIndex, nextSourceItem, input.toIndex, nextTargetItem,
-      input.playerId, input.fromIndex, input.toIndex, input.playerId, nextVersion, ...markerBinds),
-    db.prepare(
-      `INSERT INTO operation_receipts (player_id, operation_id, operation_type, result_json)
-       SELECT ?, ?, ?, ?
-        WHERE changes() = 2
-          AND ${operationMarker}
-          AND EXISTS (
-            SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?
-          )
-          AND EXISTS (
-            SELECT 1 FROM player_egg_cells WHERE player_id = ? AND cell_index = ? AND item_type IS ? AND locked = 0
-          )
-          AND EXISTS (
-            SELECT 1 FROM player_egg_cells WHERE player_id = ? AND cell_index = ? AND item_type IS ? AND locked = 0
-          )`,
-    ).bind(input.playerId, input.operationId, OPERATION_TYPE, resultJson,
-      ...markerBinds, input.playerId, nextVersion,
-      input.playerId, input.fromIndex, nextSourceItem,
-      input.playerId, input.toIndex, nextTargetItem),
-    db.prepare(
-      `INSERT INTO operation_receipts (player_id, operation_id, operation_type, result_json)
-       SELECT NULL, NULL, NULL, NULL
-        WHERE ${operationMarker}
-          AND NOT EXISTS (
-            SELECT 1 FROM operation_receipts WHERE player_id = ? AND operation_id = ?
-          )`,
-    ).bind(...markerBinds, input.playerId, input.operationId),
-    ]);
+        AND EXISTS (
+          SELECT 1 FROM player_egg_cells
+           WHERE player_id = ? AND cell_index = ? AND item_type IS ? AND locked = 0
+        )`,
+  ).bind(
+    now, input.playerId, input.expectedBoardVersion,
+    ...markerBinds,
+    input.playerId, input.operationId,
+    input.playerId, input.fromIndex, source.item,
+    input.playerId, input.toIndex, target.item,
+  );
+  const cellsWrite: D1PreparedStatement = db.prepare(
+    `UPDATE player_egg_cells
+        SET item_type = CASE cell_index WHEN ? THEN ? WHEN ? THEN ? ELSE item_type END
+      WHERE player_id = ? AND cell_index IN (?, ?)
+        AND EXISTS (
+          SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?
+        )
+        AND ${operationMarker}`,
+  ).bind(
+    input.fromIndex, nextSourceItem, input.toIndex, nextTargetItem,
+    input.playerId, input.fromIndex, input.toIndex, input.playerId, nextVersion, ...markerBinds,
+  );
+
+  let outcome;
+  try {
+    outcome = await runPlayerMutationCoordinator(db, {
+      playerId: input.playerId,
+      operationId: input.operationId,
+      operationType: OPERATION_TYPE,
+      payloadHash,
+      result: { boardVersion: nextVersion, fromIndex: input.fromIndex, toIndex: input.toIndex },
+      expectedVersions: { eggBoard: input.expectedBoardVersion },
+      domainVersionsAfter: { eggBoard: nextVersion },
+      writes: [
+        { domain: 'eggBoard', statement: boardWrite, expectedChanges: 1 },
+        { domain: 'eggBoard', statement: cellsWrite, expectedChanges: 2 },
+      ],
+    });
   } catch (error) {
     const receiptAfterFailure = await findReceipt(db, input.playerId, input.operationId);
     if (receiptAfterFailure) {
@@ -229,26 +211,14 @@ export async function movePlayerEggCell(
     throw error;
   }
 
-  if (results[1]?.meta.changes === 1) {
-    if (results[2]?.meta.changes !== 2 || results[3]?.meta.changes !== 1 || results[4]?.meta.changes !== 0) {
-      throw new Error('EGG_BOARD_MOVE_ATOMIC_WRITE_INVARIANT_FAILED');
-    }
-    return {
-      kind: 'moved',
-      receipt: { boardVersion: nextVersion, fromIndex: input.fromIndex, toIndex: input.toIndex },
-    };
-  }
-
-  const receiptAfterRace = await findReceipt(db, input.playerId, input.operationId);
-  if (receiptAfterRace) {
-    const priorReceipt = parseReceipt(receiptAfterRace);
-    if (!priorReceipt || priorReceipt.payloadHash !== payloadHash) return { kind: 'operation_id_reused' };
-    const { boardVersion, fromIndex, toIndex } = priorReceipt;
-    return { kind: 'replayed', receipt: { boardVersion, fromIndex, toIndex } };
-  }
-
-  const latest = await readPlayerEggBoard(db, input.playerId);
-  return latest.status === 'ready' && latest.snapshot
-    ? { kind: 'conflict', boardVersion: latest.snapshot.boardVersion }
-    : { kind: 'board_not_ready' };
+  if (outcome.kind === 'operation_id_reused') return { kind: 'operation_id_reused' };
+  if (!isMoveReceipt(outcome.result)) throw new Error('EGG_BOARD_MOVE_RECEIPT_INVALID');
+  const receipt = {
+    boardVersion: outcome.result.boardVersion,
+    fromIndex: outcome.result.fromIndex,
+    toIndex: outcome.result.toIndex,
+  };
+  return outcome.kind === 'replayed'
+    ? { kind: 'replayed', receipt }
+    : { kind: 'moved', receipt };
 }
