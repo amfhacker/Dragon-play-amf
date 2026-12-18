@@ -102,17 +102,22 @@ function feedProgressWrite(d1: D1Database, expectedVersion: number): D1PreparedS
 }
 
 function plan(d1: D1Database, overrides: Partial<Parameters<typeof runPlayerMutationCoordinator>[1]> = {}) {
+  const defaultWrites = [
+    { domain: 'eggBoard', statement: eggBoardWrite(d1, 1), expectedChanges: 1 },
+    { domain: 'eggBoard', statement: eggCellsWrite(d1, 2), expectedChanges: 2 },
+    { domain: 'feedProgress', statement: feedProgressWrite(d1, 1), expectedChanges: 1 },
+  ];
+  const writes = overrides.writes ?? defaultWrites;
+  const domains = [...new Set(writes.map((write) => write.domain))];
   return {
     playerId: 'player-1',
     operationId: 'multi-domain-operation-0001',
     operationType: 'test.multi_domain.v1',
     payloadHash: 'a'.repeat(64),
     result: { accepted: true, domains: ['eggBoard', 'feedProgress'] },
-    writes: [
-      { domain: 'eggBoard', statement: eggBoardWrite(d1, 1), expectedChanges: 1 },
-      { domain: 'eggBoard', statement: eggCellsWrite(d1, 2), expectedChanges: 2 },
-      { domain: 'feedProgress', statement: feedProgressWrite(d1, 1), expectedChanges: 1 },
-    ],
+    expectedVersions: Object.fromEntries(domains.map((domain) => [domain, 1])),
+    domainVersionsAfter: Object.fromEntries(domains.map((domain) => [domain, 2])),
+    writes,
     ...overrides,
   };
 }
@@ -238,5 +243,64 @@ test('coordinator rejects operation ID reuse with a different payload without ch
   assert.equal(db.prepare('SELECT progress_version FROM player_feed_progress WHERE player_id = ?').get('player-1')?.progress_version, 2);
   assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts').get()?.count, 1);
+  db.close();
+});
+
+test('receipt records domain versions before and after the committed operation', async () => {
+  const db = createDb();
+  const d1 = createD1(db);
+  await preparePlayerDomains(d1, db);
+  const input = plan(d1, {
+    operationId: 'versioned-receipt-operation',
+    expectedVersions: { eggBoard: 1, feedProgress: 1 },
+    domainVersionsAfter: { eggBoard: 2, feedProgress: 2 },
+  });
+
+  assert.deepEqual(await runPlayerMutationCoordinator(d1, input), {
+    kind: 'committed', result: input.result,
+  });
+  const receipt = db.prepare('SELECT result_json FROM operation_receipts WHERE operation_id = ?')
+    .get('versioned-receipt-operation') as { result_json: string };
+  const envelope = JSON.parse(receipt.result_json) as Record<string, unknown>;
+  assert.deepEqual(envelope.domainVersionsBefore, { eggBoard: 1, feedProgress: 1 });
+  assert.deepEqual(envelope.domainVersionsAfter, { eggBoard: 2, feedProgress: 2 });
+  db.close();
+});
+
+test('coordinator rejects a write without its expected domain version before changing state', async () => {
+  const db = createDb();
+  const d1 = createD1(db);
+  await preparePlayerDomains(d1, db);
+  const input = plan(d1, {
+    operationId: 'missing-domain-version-operation',
+    expectedVersions: {},
+    domainVersionsAfter: {},
+    writes: [{ domain: 'eggBoard', statement: eggBoardWrite(d1, 1), expectedChanges: 1 }],
+  });
+
+  await assert.rejects(runPlayerMutationCoordinator(d1, input), /EXPECTED_VERSION/);
+  assert.equal(db.prepare('SELECT board_version FROM player_egg_boards WHERE player_id = ?')
+    .get('player-1')?.board_version, 1);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
+    .get('player-1'), undefined);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts').get()?.count, 0);
+  db.close();
+});
+
+test('coordinator rejects a domain version transition that is not exactly one increment', async () => {
+  const db = createDb();
+  const d1 = createD1(db);
+  await preparePlayerDomains(d1, db);
+  const input = plan(d1, {
+    operationId: 'invalid-domain-version-transition',
+    writes: [{ domain: 'eggBoard', statement: eggBoardWrite(d1, 1), expectedChanges: 1 }],
+    expectedVersions: { eggBoard: 1 },
+    domainVersionsAfter: { eggBoard: 3 },
+  });
+
+  await assert.rejects(runPlayerMutationCoordinator(d1, input), /DOMAIN_VERSION_TRANSITION/);
+  assert.equal(db.prepare('SELECT board_version FROM player_egg_boards WHERE player_id = ?')
+    .get('player-1')?.board_version, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts').get()?.count, 0);
   db.close();
 });

@@ -14,12 +14,18 @@ export interface CoordinatedDomainWrite {
   expectedChanges: number;
 }
 
+export type DomainVersionMap = Readonly<Record<string, number>>;
+
 export interface PlayerMutationPlan<T extends JsonValue = JsonValue> {
   playerId: string;
   operationId: string;
   operationType: string;
   payloadHash: string;
   result: T;
+  /** Versions read by the trusted intent for every relevant aggregate. */
+  expectedVersions: DomainVersionMap;
+  /** Expected snapshot after commit: written domains advance once; read-only domains stay stable. */
+  domainVersionsAfter: DomainVersionMap;
   /** Prepared by trusted domain repositories; never accept SQL or statements from a client. */
   writes: CoordinatedDomainWrite[];
 }
@@ -38,7 +44,16 @@ interface ReceiptEnvelope {
   coordinator: typeof RECEIPT_TYPE;
   payloadHash: string;
   operationType: string;
+  domainVersionsBefore: Record<string, number>;
+  domainVersionsAfter: Record<string, number>;
   result: JsonValue;
+}
+
+function isDomainVersionMap(value: unknown): value is Record<string, number> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.entries(value).every(([domain, version]) =>
+    domain.length > 0 && domain.length <= 80 && Number.isSafeInteger(version) && version >= 0,
+  );
 }
 
 function invariantFailureGuard(db: D1Database, expectedChanges: number): D1PreparedStatement {
@@ -73,7 +88,8 @@ function parseReceipt(row: StoredReceipt, input: PlayerMutationPlan): PlayerMuta
   try {
     const parsed = JSON.parse(row.result_json) as Partial<ReceiptEnvelope>;
     if (parsed.coordinator !== RECEIPT_TYPE || typeof parsed.payloadHash !== 'string' ||
-        parsed.operationType !== input.operationType || !('result' in parsed)) {
+        parsed.operationType !== input.operationType || !('result' in parsed) ||
+        !isDomainVersionMap(parsed.domainVersionsBefore) || !isDomainVersionMap(parsed.domainVersionsAfter)) {
       return { kind: 'operation_id_reused' };
     }
     if (parsed.payloadHash !== input.payloadHash) return { kind: 'operation_id_reused' };
@@ -100,10 +116,32 @@ function validatePlan(input: PlayerMutationPlan): void {
   if (!input.operationType || input.operationType.length > 80) throw new Error('PLAYER_MUTATION_INVALID_OPERATION_TYPE');
   if (!HASH_PATTERN.test(input.payloadHash)) throw new Error('PLAYER_MUTATION_INVALID_PAYLOAD_HASH');
   if (!Array.isArray(input.writes) || input.writes.length === 0) throw new Error('PLAYER_MUTATION_EMPTY_WRITE_SET');
+  if (!isDomainVersionMap(input.expectedVersions) || !isDomainVersionMap(input.domainVersionsAfter)) {
+    throw new Error('PLAYER_MUTATION_INVALID_EXPECTED_VERSIONS');
+  }
+  const expectedDomains = Object.keys(input.expectedVersions).sort();
+  const afterDomains = Object.keys(input.domainVersionsAfter).sort();
+  if (expectedDomains.join('\0') !== afterDomains.join('\0')) {
+    throw new Error('PLAYER_MUTATION_INVALID_DOMAIN_VERSION_SET');
+  }
+  const writtenDomains = new Set<string>();
   for (const write of input.writes) {
     if (!write.domain || write.domain.length > 80) throw new Error('PLAYER_MUTATION_INVALID_DOMAIN');
     if (!Number.isInteger(write.expectedChanges) || write.expectedChanges < 1) {
       throw new Error('PLAYER_MUTATION_INVALID_EXPECTED_CHANGES');
+    }
+    writtenDomains.add(write.domain);
+  }
+  for (const domain of expectedDomains) {
+    const before = input.expectedVersions[domain];
+    const after = input.domainVersionsAfter[domain];
+    if (writtenDomains.has(domain) ? after !== before + 1 : after !== before) {
+      throw new Error('PLAYER_MUTATION_INVALID_DOMAIN_VERSION_TRANSITION');
+    }
+  }
+  for (const domain of writtenDomains) {
+    if (!Object.hasOwn(input.expectedVersions, domain) || !Object.hasOwn(input.domainVersionsAfter, domain)) {
+      throw new Error('PLAYER_MUTATION_EXPECTED_VERSION_MISSING');
     }
   }
   // Fail before opening a D1 batch if the receipt cannot be represented as JSON.
@@ -127,6 +165,8 @@ export async function runPlayerMutationCoordinator<T extends JsonValue>(
     coordinator: RECEIPT_TYPE,
     payloadHash: input.payloadHash,
     operationType: input.operationType,
+    domainVersionsBefore: { ...input.expectedVersions },
+    domainVersionsAfter: { ...input.domainVersionsAfter },
     result: input.result,
   };
   const resultJson = JSON.stringify(envelope);
