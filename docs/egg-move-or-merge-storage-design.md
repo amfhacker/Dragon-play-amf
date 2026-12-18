@@ -1,10 +1,10 @@
 # تصميم ملكية الآثار وCAS لـ`egg.move_or_merge`
 
-**الحالة:** تصميم محلي للمراجعة فقط — 2026-12-19. ليس migration معتمدًا للتطبيق، ولا يفتح helper أو API. لا تطبيق على D1 الحية ولا نشر. المرحلة 4 تبقى مفتوحة و`restoration: partial`.
+**الحالة حتى 2026-12-19:** هذه الوثيقة تصميم ملكية؛ أُضيف لاحقًا helper داخلي محلي محدود لـ`egg.move_or_merge` يكتب اللوحة و`player_merge_progress` فقط. لا route أو ربط React، ولا تطبيق migration أو اختبار كتابة إلى D1 الحية أو نشر. المرحلة 4 مفتوحة و`restoration: partial`.
 
 ## 1. النتيجة التنفيذية
 
-يبقى الدمج اليدوي fail-closed. `merge_requires_separate_intent` هو السلوك الحالي المقصود لأن `movePlayerEggCell()` لا ينفذ آثار الدمج. الاختبار الأحمر يثبت الفجوة ولا يُعامل كعطل في SQLite.
+أصبح الدمج اليدوي المصغّر مقبولًا في helper مستقل `moveOrMergePlayerEggCell()` فقط: يحول زوجًا متساويًا إلى `next` ويكتب اللوحة ومؤشرات الدمج/الفقس والقلوب في `player_merge_progress` ضمن Coordinator/CAS. لا يستهلك شحنة ولا يمنح CORN أو XP أو تقدم مهام/تحالف أو Fortune/مضاعفات. يبقى `movePlayerEggCell()` رافضًا للدمج المتساوي؛ نتيجة helper الجديد لا تعني اكتمال مكافآت الدمج.
 
 أهم ملاحظة من مراجعة الكود: `autoMergePlayerEggItems()` يكتب حاليًا `stats.autoMergeBoosters`, `stats.totalMerges`, `competition.battlePass.xp`, `alliance.pack.coopProgress.coop_eggs` و`stats.treasury.energyEarnedToday` داخل `player_state_sections`. هذا يتعارض مع عقد v1.1 الذي يجعل تلك الأقسام إسقاطات. لذلك لا يجوز نسخ نمطه إلى الدمج اليدوي أو اعتماد نجاح اختباراته وحده برهانًا على canonical ownership. قبل توسيع intents البيض، يلزم قرار منفصل لتصحيح/ترحيل auto-merge إلى الملاك المعيارية أو إبقاء قدرته الداخلية غير متصلة بواجهة/جاهزية اللعبة.
 
@@ -71,7 +71,7 @@
 
 ## 5. خطة اختبارات SQLite قبل فتح التنفيذ
 
-تُكتب المواصفات والاختبارات على `DatabaseSync(':memory:')` مع migrations المحلية فقط. لا Cloudflare API ولا D1 حية. الاختبارات الجديدة تُضاف بجانب اختبارات `tests/d1Schema.test.ts` دون تعديل/إضعاف اختبار القبول الأحمر القائم.
+تُكتب المواصفات والاختبارات على `DatabaseSync(':memory:')` مع migrations المحلية فقط. لا Cloudflare API ولا D1 حية. اختبارات القبول المصغر أضيفت بجانب اختبارات `tests/d1Schema.test.ts` مع حفظ رفض الحالات غير الصالحة.
 
 ### A. اختبارات migration/الملكية
 
@@ -99,7 +99,7 @@
 13. no-op / invalid move / no next: لا تغير `board_version`, versions الأخرى, player watermark, inventory, wallet, task, pass, alliance, أو receipts.
 14. قراءة بعد الكتابة: استعلامات جداول الملكية تعيد النتيجة، ثم DTO projection يُشتق منها؛ اختبار عدم التطابق يرفض/يعيد partial ولا يصلح JSON بصمت.
 
-**بوابة الاختبار:** لا تُعدّ migration أو اختبارات المالك وحدها سببًا لإزالة `merge_requires_separate_intent`. لا يُغيّر رفض التنفيذ إلا بعد نجاح مجموعة B كاملة على SQLite وإثبات أن جميع مصدر modifiers/الملكية read-set canonical. يظل الربط بالـAPI/React والاختبارات الحية نطاقًا مستقلًا بعد هذه البوابة.
+**بوابة القبول المصغّر (2026-12-19):** اجتازت SQLite محليًا كتابة board + `player_merge_progress` فقط مع CAS مستقلين وreceipt. بقي اختبار `egg_love` بلا next مرفوضًا دون كتابة. هذا الاستثناء لا يزيل بوابة الآثار الكاملة: CORN/ledger، الشحنات إن عادت ضمن القواعد، XP/المهام/coop/Fortune/modifiers، وربط API/React وround-trip العام تظل خارج القبول.
 
 ## 6. قرارات مطلوبة قبل تحويل المقترح إلى migrations منفذة
 
@@ -112,3 +112,11 @@
 - هل الحفاظ على تقدم legacy مطلوب في D1 dev؟ لا يوجد تفويض أو مصدر canonical لعمل backfill الآن؛ هذا التصميم يفترض no-backfill/no-copy ويحتاج قرارًا منفصلًا قبل أي تهيئة.
 
 إلى أن تُحسم هذه الأسئلة من مصدر منتج/قواعد موثوق، لا يصح الادعاء بأن التصميم المكتوب migration نهائيًا. اختبارات SQLite يمكن تثبت invariants الهيكلية والسلوك المقرر فقط، ولا تخترع قواعد زمن أو ملكية.
+
+
+## تنفيذ محلي محدود — 2026-12-19
+
+- intent الداخلي `moveOrMergePlayerEggCell()` يعمل فقط على دمج زوج متساوٍ من كتالوج البيض عند وجود `next`; يكتب خلية المصدر والهدف و`player_merge_progress` ضمن `runPlayerMutationCoordinator()` مع CAS مستقل لـ`eggBoard` و`mergeProgress`.
+- آثار النطاق هي `total_merges +1`, `total_eggs_hatched +1`, وزيادة القلوب وفق نوع الناتج. لا booster/charge، ولا CORN/ledger أو XP أو task أو alliance/coop أو Fortune أو modifiers. لا تستخدم JSON projections كمالكين. `movePlayerEggCell()` لا يزال مخصصًا للحركة/التبديل.
+- اختبارات SQLite على `DatabaseSync(':memory:')` أثبتت نجاحًا وقراءة بعد الكتابة، replay ورفض operationId المعاد بحمولة مختلفة، فائزًا واحدًا في السباق ورفض CAS قديم، rollback للوحة والخلايا والتقدم وwatermark/receipt بعد fault injection، ورفض no-next دون كتابة. لا تثبت هذه الاختبارات تطبيق migrations على D1 أو ربط React/API.
+- نتيجة هذه الإضافة: **قبول intent المصغّر فقط**. بقية مصفوفة الآثار وخيارات catalog version والبوابات المذكورة في هذا التصميم تظل متطلبات مفتوحة قبل دمج أي مكافآت إضافية أو إعلان جاهزية المرحلة 4.
