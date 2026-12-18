@@ -1,6 +1,6 @@
 # عقد المجالات ومصدر الحقيقة — المرحلة 4
 
-**الحالة:** عقد تصميم v1 ومخطط محلي، بتاريخ 2026-12-18. أضيفت migration `0008_player_egg_board.sql` واجتازت مواصفات SQLite محلية؛ لم تُطبق على D1 الحية ولا تعني أن المجال موصول بـWorker أو React أو جاهزًا.
+**الحالة:** عقد تصميم v1.1 ومخطط محلي، بتاريخ 2026-12-18. اجتازت migrations `0008_player_egg_board.sql` و`0009_player_aggregate_versions.sql` مواصفات SQLite محلية، ووُصلت intents البيض وfeed بالـCoordinator محليًا؛ لم تُطبق migrations على D1 الحية ولا يثبت ذلك تشغيل Worker/React أو اكتمال المرحلة 4.
 
 **النطاق:** Worker وD1 `dragon-amf-dev` مستقبلًا، وكود الفرع `feat/rebuild-body-soul` فقط. لا اتصال أو نقل من Supabase، ولا تغيير `main` أو Production أو DNS أو بوت الإنتاج. لا تُكتب بيانات D1 الحية ضمن هذه الدفعة.
 
@@ -125,16 +125,16 @@
 
 ### إصدارات المجالات المحلية ومساقطها
 
-لتطبيق هذا العقد على المجالات المنفذة محليًا، تعتمد أسماء الإصدارات التالية قبل أي migration أو توصيل جديد:
+لتطبيق هذا العقد على المجالات المنفذة محليًا، تعتمد أسماء الإصدارات التالية. حالة التطبيق أدناه تميز ما ثبت محليًا عما لم يُطبق حيًا:
 
-| aggregate | إصدار CAS المقترح | قاعدة الزيادة | ملاحظة الملكية |
+| aggregate | إصدار CAS / حالة التنفيذ | قاعدة الزيادة | ملاحظة الملكية |
 |---|---|---|---|
-| محفظة اللاعب `wallet:<player_id>` | `player_wallets.wallet_version` | يبدأ من 1؛ يزيد مرة واحدة لكل عملية تغير أي رصيد في صف المحفظة، في batch واحدة مع `wallet_ledger` والإيصال | كل العملات في صف المحفظة aggregate واحد؛ لا يستخدم رصيد العميل كنسخة أو حقيقة |
-| تنين اللاعب `dragon:<dragon_id>` | `player_dragons.dragon_version` | يبدأ من 1؛ يزيد مرة لكل عملية تغير حالة التنين الدائمة | منفصل لكل تنين؛ ملكيته للاعب شرط مستقل عن CAS |
+| محفظة اللاعب `wallet:<player_id>` | `player_wallets.wallet_version`؛ أضيف في migration 0009 ومستخدم في feed محليًا | يبدأ من 1؛ يزيد مرة واحدة لكل عملية تغير أي رصيد في صف المحفظة، في batch واحدة مع `wallet_ledger` والإيصال | كل العملات في صف المحفظة aggregate واحد؛ لا يستخدم رصيد العميل كنسخة أو حقيقة؛ لم تطبق migration حيًا |
+| تنين اللاعب `dragon:<dragon_id>` | `player_dragons.dragon_version`؛ أضيف في migration 0009 ومستخدم في feed محليًا | يبدأ من 1؛ يزيد مرة لكل عملية تغير حالة التنين الدائمة | منفصل لكل تنين؛ ملكيته للاعب شرط مستقل عن CAS؛ لم تطبق migration حيًا |
 | تقدم التغذية `feedProgress:<player_id>` | `player_feed_progress.progress_version` الموجود | يزيد مرة لكل تحديث canonical للـrollup | مصدر canonical فقط لـ`total_feeds` و`hearts` و`battle_pass_xp` التي يملكها |
 | إسقاط `stats` أو `competition` | `player_state_sections.state_version` للصف المعني | يزيد عند تحديث الإسقاط، ويشترط CAS للصف الذي سيُكتب | token لحماية projection انتقالية من الكتابة القديمة، وليس `domainVersion` ولا مصدر حقيقة للعدادات؛ لا يُكتب الصف إذا لم يوجد إسقاط ليحدث |
 
-تُضاف الإصدارات المفقودة للمحفظة والتنين عبر migration additive مختبرة محليًا من قاعدة فارغة، مع default/backfill واضح يضع النسخ الحالية عند 1. لا تطبق migration على Cloudflare D1 الحية ضمن العمل الحالي. Intent التغذية الحالي لا يرسل إلا `expectedStateVersion` عالميًا؛ لا يُعد هذا عقدًا مكافئًا لـ`expectedVersions`، ويلزم اختبار توافق للانتقال إلى خريطة نسخ المجال قبل تغيير واجهة الطلب أو ربط feed بالـCoordinator. يمكن أن يتضمن plan داخليًا نسخًا مسماة للإسقاطات عند قراءتها/كتابتها، مع بقائها منفصلة عن المجالات canonical.
+أضيفت الإصدارات المفقودة للمحفظة والتنين عبر migration additive `0009_player_aggregate_versions.sql` مع default/backfill بقيمة 1، واجتازت اختبارات SQLite محلية من سلسلة migrations السابقة؛ لم تُطبق على D1 الحية. `feedDragon()` موصول محليًا بالـCoordinator ويقارن نسخ wallet/dragon/progress والإسقاطات المكتوبة. ظل عقد HTTP كما هو ويحمل `expectedStateVersion`؛ يمرره feed كـCAS watermark اختياري بالإضافة إلى خرائط النسخ الداخلية، ولا يفرض المنسق CAS عامًا على intents الأخرى. نسخ `stats/competition` تبقى tokens للإسقاط لا إصدارات canonical.
 
 ### تنسيق العمليات بين المجالات
 
@@ -151,12 +151,12 @@
 
 ### تطبيق العقد على التنفيذ القائم وخطة الانتقال
 
-الشفرة الحالية ليست مطابقة بالكامل لهذا العقد بعد: `movePlayerEggCell()` يستخدم `expectedBoardVersion` ولا يرفع `player_state_meta`; `feedDragon()` وتفضيلات اللاعب يكتبان `player_state_meta`; `savePlayerSection()` يعدّل صف JSON وحده؛ و`player_feed_progress` مع بعض أقسام JSON يحتفظان بتكرار يجب تعريفه كإسقاط أو إزالته. لذلك تبقى هذه وثيقة target contract ولا يعلن تنسيق التنفيذ مكتملًا.
+الشفرة المحلية تطبق أجزاءً من العقد: `movePlayerEggCell()` و`feedDragon()` يستخدمان Coordinator ويزيدان watermark مرة، وfeed يكتب progress canonical مع ledger والإسقاطات والـreceipt ضمن batch واحدة. تفضيلات اللاعب ما زالت مسارًا مستقلًا، و`savePlayerSection()` يعدّل صف JSON/الإصدار الخاص به دون أن يصبح مصدرًا canonical؛ يلزم اختبار حدودهما وCAS/replay قبل توصيلهما. `player_feed_progress` يظل مالك rollup المحدد وإسقاطا stats/competition لا حقيقتين إضافيتين. لذلك لا يعلن تنسيق التنفيذ أو استعادة GameState مكتملًا.
 
 الترتيب الآمن للتطبيق المحلي:
 
-1. أضف اختبارات عقد تفصل schema/domain/player revisions، وتثبت أن كل عملية تزود العدادات الصحيحة مرة واحدة، وأن replay/الرفض/no-op لا يزيدها.
-2. صمم coordinator داخليًا يجمع expected domain versions ويكتب الأصول والإيصالات والـledger/الإسقاطات وتحديث `player_state_meta` ذريًا. لا تغيّر المسارات العامة أو توقيع intent حالي قبل اختبارات التوافق.
-3. ابدأ بالمجالات المنفذة محليًا: البيض، feed/progress، والتفضيلات/sections. حسم إسقاط eggs وstats/competition وإزالة الالتباس حول `player_feed_progress` قبل إضافة مصدر مكرر.
+1. **مكتمل محليًا:** اختبارات عقد تفرق `schema/domain/player revisions` وتثبت الزيادة مرة واحدة وعدم زيادة replay/الرفض/no-op.
+2. **مكتمل جزئيًا محليًا:** أضيف coordinator داخلي بعقد خرائط نسخ وإيصالات وSQL guards، ووُصل ببيض/feed فقط. لا يغيّر ذلك المسارات العامة أو عقد الطلب؛ ما زال تعميمه على intents الأخرى غير منفذ.
+3. البيض وfeed/progress موصولان محليًا واختباراتهما المحلية موثقة؛ الخطوة التالية اختبارات التفضيلات و`savePlayerSection()` ثم تقرير نطاق coordinator لكل منهما، مع إبقاء الأقسام الانتقالية إسقاطات لا مصادر canonical.
 4. أضف عقود النسخ والمصدر للمحفظة والتنانين والمخزون والمهام والمحتوى والسوق والتحالف والمنافسة قبل migrations أو APIs الخاصة بها.
 5. اختبر قراءة متزامنة وround-trip كاملًا على SQLite محليًا؛ أبقِ `restoration: partial` ولا تنفذ كتابة D1 حية أو نشرًا ضمن اعتماد هذا العقد.
