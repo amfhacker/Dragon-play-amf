@@ -3,6 +3,7 @@ import { readPlayerEggBoard } from './playerEggBoard.ts';
 import { runPlayerMutationCoordinator } from './playerMutationCoordinator.ts';
 import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
 import { applySoftCapDamping, getEnergySoftCap } from '../../../src/utils/economyEngine.ts';
+import { EGG_ITEM_META } from '../../../src/data/eggItemCatalog.ts';
 
 const OPERATION_TYPE = 'egg-board.move.v1';
 const COORDINATOR_RECEIPT_TYPE = 'player.mutation.coordinator.v1';
@@ -530,16 +531,6 @@ export async function placeAllPlayerEggItems(
 }
 
 const AUTO_MERGE_OPERATION_TYPE = 'egg.auto_merge.v1';
-const AUTO_MERGE_NEXT: Readonly<Record<string, { item: string; cornValue: number }>> = {
-  egg_1: { item: 'egg_2', cornValue: 20 }, egg_2: { item: 'egg_3', cornValue: 45 },
-  egg_3: { item: 'egg_4', cornValue: 95 }, egg_4: { item: 'egg_5', cornValue: 210 },
-  egg_5: { item: 'egg_6', cornValue: 420 }, egg_6: { item: 'egg_7', cornValue: 880 },
-  egg_7: { item: 'egg_8', cornValue: 1200 }, egg_8: { item: 'egg_9', cornValue: 1800 },
-  egg_9: { item: 'egg_10', cornValue: 2500 }, egg_10: { item: 'egg_love', cornValue: 3500 },
-  grapes: { item: 'chalice', cornValue: 75 }, chalice: { item: 'cornucopia', cornValue: 210 },
-  cornucopia: { item: 'feast', cornValue: 540 },
-};
-
 export interface EggAutoMergePair {
   item: string;
   fromIndex: number;
@@ -663,9 +654,9 @@ export async function autoMergePlayerEggItems(
       wallet.corn_units < 0) return { kind: 'board_not_ready' };
   if (stats.autoMergeBoosters === 0) return { kind: 'no_booster' };
 
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<keyof typeof EGG_ITEM_META, number[]>();
   for (const cell of board.snapshot.grid) {
-    if (!cell.locked && cell.item && AUTO_MERGE_NEXT[cell.item]) {
+    if (!cell.locked && cell.item && EGG_ITEM_META[cell.item].next) {
       const indices = buckets.get(cell.item) ?? [];
       indices.push(cell.index);
       buckets.set(cell.item, indices);
@@ -674,10 +665,11 @@ export async function autoMergePlayerEggItems(
   const merges: EggAutoMergePair[] = [];
   let rawCorn = 0;
   for (const [itemType, indices] of buckets) {
-    const next = AUTO_MERGE_NEXT[itemType]!;
+    const nextItem = EGG_ITEM_META[itemType].next;
+    if (!nextItem) continue;
     for (let i = 0; i + 1 < indices.length && merges.length < 6; i += 2) {
-      merges.push({ item: next.item, fromIndex: indices[i]!, toIndex: indices[i + 1]! });
-      rawCorn += next.cornValue;
+      merges.push({ item: nextItem, fromIndex: indices[i]!, toIndex: indices[i + 1]! });
+      rawCorn += EGG_ITEM_META[nextItem].cornValue;
     }
     if (merges.length === 6) break;
   }
