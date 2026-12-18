@@ -50,6 +50,10 @@ function makeD1(db: DatabaseSync): D1Database {
     const statement: D1PreparedStatement = {
       bind(...bound: D1Value[]) { values = bound; return statement; },
       async first<T>() { return (db.prepare(query).get(...values as never[]) as T | undefined) ?? null; },
+      async all<T>(): Promise<D1Result<T>> {
+        const results = db.prepare(query).all(...values as never[]) as T[];
+        return { success: true, results, meta: { changes: 0, rows_read: results.length } };
+      },
       async run<T>(): Promise<D1Result<T>> {
         const result = db.prepare(query).run(...values as never[]);
         return { success: true, meta: { changes: Number(result.changes) } };

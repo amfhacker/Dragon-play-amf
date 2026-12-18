@@ -12,6 +12,7 @@ import { readReadyPlayerCoreState } from '../src/services/workerPlayerCoreState.
 import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdapter.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 import { readPlayerCoreState } from '../workers/api/db/playerCoreState.ts';
+import { readPlayerEggBoard } from '../workers/api/db/playerEggBoard.ts';
 
 const root = join(import.meta.dirname, '..');
 const legacyMigration = [
@@ -44,6 +45,10 @@ function createD1Adapter(db: DatabaseSync): D1Database {
       },
       async first<T>() {
         return (db.prepare(query).get(...values as never[]) as T | undefined) ?? null;
+      },
+      async all<T>(): Promise<D1Result<T>> {
+        const results = db.prepare(query).all(...values as never[]) as T[];
+        return { success: true, results, meta: { changes: 0, rows_read: results.length } };
       },
       async run<T>(): Promise<D1Result<T>> {
         const result = db.prepare(query).run(...values as never[]);
@@ -651,5 +656,81 @@ test('breeding counters and lucky egg rows enforce owner, type, identity, and pe
   assert.throws(() => insertLuckyEgg.run('player-2', 'lucky-over-limit', 'COMMON', 'Parent', 1000), /limit exceeded/);
   insertLuckyEgg.run('player-1', 'player-one-independent-limit', 'EPIC', 'Other Parent', 1700000000002);
   assert.equal(count(db, 'player_lucky_breeding_eggs'), 1002);
+  db.close();
+});
+
+test('egg board reader returns only a complete canonical 30-cell snapshot and restores FIFO order', async () => {
+  const db = createDb();
+  addPlayer(db);
+  db.prepare('INSERT INTO player_egg_boards (player_id) VALUES (?)').run('player-1');
+  const insertCell = db.prepare(
+    'INSERT INTO player_egg_cells (player_id, cell_index, item_type, locked) VALUES (?, ?, ?, ?)',
+  );
+  for (let index = 0; index < 30; index += 1) {
+    insertCell.run('player-1', index, index === 4 ? 'egg_2' : null, index === 0 ? 1 : 0);
+  }
+  db.prepare('INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs) VALUES (?, ?)')
+    .run('player-1', 3);
+  db.prepare(
+    'INSERT INTO player_lucky_breeding_eggs (player_id, egg_id, parent_rarity, parent_name, earned_at) VALUES (?, ?, ?, ?, ?)',
+  ).run('player-1', 'lucky-1', 'RARE', 'Parent Dragon', 1700000000000);
+  const insertQueue = db.prepare(
+    'INSERT INTO player_egg_queue (player_id, queue_position, item_type) VALUES (?, ?, ?)',
+  );
+  insertQueue.run('player-1', 8, 'grapes');
+  insertQueue.run('player-1', 2, 'egg_1');
+
+  const read = await readPlayerEggBoard(createD1Adapter(db), 'player-1');
+  assert.equal(read.status, 'ready');
+  assert.deepEqual(read.reasons, []);
+  assert.ok(read.snapshot);
+  assert.equal(read.snapshot.grid.length, 30);
+  assert.deepEqual(read.snapshot.grid.map((cell) => cell.index), Array.from({ length: 30 }, (_, index) => index));
+  assert.equal(read.snapshot.grid[0]?.locked, true);
+  assert.equal(read.snapshot.grid[4]?.item, 'egg_2');
+  assert.deepEqual(read.snapshot.eggQueue, ['egg_1', 'grapes']);
+  assert.equal(read.snapshot.breedingEggs, 3);
+  assert.deepEqual(read.snapshot.luckyBreedingEggs, [{
+    id: 'lucky-1', parentRarity: 'RARE', parentName: 'Parent Dragon', earnedAt: 1700000000000,
+  }]);
+  db.close();
+});
+
+test('egg board reader fails closed for a missing cell and does not repair source rows', async () => {
+  const db = createDb();
+  addPlayer(db);
+  db.prepare('INSERT INTO player_egg_boards (player_id) VALUES (?)').run('player-1');
+  const insertCell = db.prepare(
+    'INSERT INTO player_egg_cells (player_id, cell_index, item_type, locked) VALUES (?, ?, NULL, 0)',
+  );
+  for (let index = 0; index < 30; index += 1) insertCell.run('player-1', index);
+  db.prepare('DELETE FROM player_egg_cells WHERE player_id = ? AND cell_index = ?').run('player-1', 12);
+  db.prepare('INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs) VALUES (?, 0)').run('player-1');
+  const countsBefore = count(db, 'player_egg_cells');
+
+  const read = await readPlayerEggBoard(createD1Adapter(db), 'player-1');
+  assert.equal(read.status, 'partial');
+  assert.ok(read.reasons.includes('invalid-cell-grid'));
+  assert.equal(read.snapshot?.grid.length, 0);
+  assert.equal(count(db, 'player_egg_cells'), countsBefore);
+  assert.equal(count(db, 'player_egg_boards'), 1);
+  db.close();
+});
+
+test('egg board reader reports missing initialization and unsupported schema instead of inventing defaults', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const missing = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(missing.status, 'partial');
+  assert.equal(missing.snapshot, null);
+  assert.ok(missing.reasons.includes('missing-board'));
+  assert.ok(missing.reasons.includes('missing-breeding-state'));
+
+  db.prepare('INSERT INTO player_egg_boards (player_id, schema_version) VALUES (?, 2)').run('player-1');
+  db.prepare('INSERT INTO player_breeding_state (player_id, legacy_breeding_eggs) VALUES (?, 0)').run('player-1');
+  const unsupported = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(unsupported.status, 'partial');
+  assert.ok(unsupported.reasons.includes('unsupported-schema-version'));
   db.close();
 });
