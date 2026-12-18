@@ -1,6 +1,8 @@
 import type { D1Database, D1PreparedStatement } from './types.ts';
 import { readPlayerEggBoard } from './playerEggBoard.ts';
 import { runPlayerMutationCoordinator } from './playerMutationCoordinator.ts';
+import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
+import { applySoftCapDamping, getEnergySoftCap } from '../../../src/utils/economyEngine.ts';
 
 const OPERATION_TYPE = 'egg-board.move.v1';
 const COORDINATOR_RECEIPT_TYPE = 'player.mutation.coordinator.v1';
@@ -522,6 +524,292 @@ export async function placeAllPlayerEggItems(
     const latest = await readPlayerEggBoard(db, input.playerId);
     if (latest.status === 'ready' && latest.snapshot && latest.snapshot.boardVersion !== input.expectedBoardVersion) {
       return { kind: 'conflict', boardVersion: latest.snapshot.boardVersion };
+    }
+    throw error;
+  }
+}
+
+const AUTO_MERGE_OPERATION_TYPE = 'egg.auto_merge.v1';
+const AUTO_MERGE_NEXT: Readonly<Record<string, { item: string; cornValue: number }>> = {
+  egg_1: { item: 'egg_2', cornValue: 20 }, egg_2: { item: 'egg_3', cornValue: 45 },
+  egg_3: { item: 'egg_4', cornValue: 95 }, egg_4: { item: 'egg_5', cornValue: 210 },
+  egg_5: { item: 'egg_6', cornValue: 420 }, egg_6: { item: 'egg_7', cornValue: 880 },
+  egg_7: { item: 'egg_8', cornValue: 1200 }, egg_8: { item: 'egg_9', cornValue: 1800 },
+  egg_9: { item: 'egg_10', cornValue: 2500 }, egg_10: { item: 'egg_love', cornValue: 3500 },
+  grapes: { item: 'chalice', cornValue: 75 }, chalice: { item: 'cornucopia', cornValue: 210 },
+  cornucopia: { item: 'feast', cornValue: 540 },
+};
+
+export interface EggAutoMergePair {
+  item: string;
+  fromIndex: number;
+  toIndex: number;
+}
+
+export interface EggAutoMergeReceipt {
+  boardVersion: number;
+  walletVersion: number;
+  merges: EggAutoMergePair[];
+  cornDelta: number;
+  mergesPerformed: number;
+}
+
+export type EggAutoMergeResult =
+  | { kind: 'merged' | 'replayed'; receipt: EggAutoMergeReceipt }
+  | { kind: 'conflict'; boardVersion: number; walletVersion?: number }
+  | { kind: 'operation_id_reused' | 'board_not_ready' | 'invalid_request' | 'no_pairs' | 'no_booster' };
+
+interface AutoMergeSectionRow { state_version: number; schema_version: number; data_json: string }
+interface AutoMergeWalletRow { corn_units: number; wallet_version: number }
+
+function isAutoMergeReceipt(value: unknown): value is EggAutoMergeReceipt {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const receipt = value as Partial<EggAutoMergeReceipt>;
+  return isSafeIntegerAtLeast(receipt.boardVersion, 1) && isSafeIntegerAtLeast(receipt.walletVersion, 1) &&
+    isSafeIntegerAtLeast(receipt.cornDelta, 0) && isSafeIntegerAtLeast(receipt.mergesPerformed, 1) &&
+    Array.isArray(receipt.merges) && receipt.merges.length === receipt.mergesPerformed &&
+    receipt.merges.every((merge) => !!merge && typeof merge.item === 'string' && merge.item.length > 0 &&
+      isCellIndex(merge.fromIndex) && isCellIndex(merge.toIndex));
+}
+
+function autoMergeDomainReceipt(row: ReceiptRow | null, payloadHash: string): EggAutoMergeReceipt | null | 'reused' {
+  if (!row) return null;
+  if (row.operation_type !== AUTO_MERGE_OPERATION_TYPE || typeof row.result_json !== 'string') return 'reused';
+  try {
+    const raw = JSON.parse(row.result_json) as Record<string, unknown>;
+    const result = raw.coordinator === COORDINATOR_RECEIPT_TYPE ? raw.result : raw;
+    if (raw.payloadHash !== payloadHash || !isAutoMergeReceipt(result)) return 'reused';
+    return result;
+  } catch { return 'reused'; }
+}
+
+/** Executes up to six ordered, non-overlapping pairs and all v1 rewards atomically; internal only. */
+export async function autoMergePlayerEggItems(
+  db: D1Database,
+  input: {
+    playerId: string;
+    operationId: string;
+    expectedBoardVersion: number;
+    expectedWalletVersion: number;
+    expectedSections: { profile: number; stats: number; competition: number; alliance: number };
+    now?: number;
+  },
+): Promise<EggAutoMergeResult> {
+  if (typeof input.playerId !== 'string' || input.playerId.length === 0 || input.playerId.length > 80 ||
+      typeof input.operationId !== 'string' || input.operationId.length < 16 || input.operationId.length > 128 ||
+      !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
+      !isSafeIntegerAtLeast(input.expectedBoardVersion, 1) || input.expectedBoardVersion === Number.MAX_SAFE_INTEGER ||
+      !isSafeIntegerAtLeast(input.expectedWalletVersion, 1) || input.expectedWalletVersion === Number.MAX_SAFE_INTEGER ||
+      !input.expectedSections || !['profile', 'stats', 'competition', 'alliance'].every((key) =>
+        isSafeIntegerAtLeast(input.expectedSections[key as keyof typeof input.expectedSections], 1) &&
+        input.expectedSections[key as keyof typeof input.expectedSections] < Number.MAX_SAFE_INTEGER) ||
+      (input.now !== undefined && !isSafeIntegerAtLeast(input.now, 0))) return { kind: 'invalid_request' };
+
+  const payloadHash = await hashPayload(JSON.stringify({
+    operationType: AUTO_MERGE_OPERATION_TYPE,
+    expectedBoardVersion: input.expectedBoardVersion,
+    expectedWalletVersion: input.expectedWalletVersion,
+    expectedSections: {
+      profile: input.expectedSections.profile,
+      stats: input.expectedSections.stats,
+      competition: input.expectedSections.competition,
+      alliance: input.expectedSections.alliance,
+    },
+  }));
+  const prior = autoMergeDomainReceipt(await findReceipt(db, input.playerId, input.operationId), payloadHash);
+  if (prior === 'reused') return { kind: 'operation_id_reused' };
+  if (prior) return { kind: 'replayed', receipt: prior };
+
+  const board = await readPlayerEggBoard(db, input.playerId);
+  if (board.status !== 'ready' || !board.snapshot) return { kind: 'board_not_ready' };
+  const wallet = await db.prepare(
+    'SELECT corn_units, wallet_version FROM player_wallets WHERE player_id = ? LIMIT 1',
+  ).bind(input.playerId).first<AutoMergeWalletRow>();
+  if (!wallet) return { kind: 'board_not_ready' };
+  if (board.snapshot.boardVersion !== input.expectedBoardVersion || wallet.wallet_version !== input.expectedWalletVersion) {
+    return { kind: 'conflict', boardVersion: board.snapshot.boardVersion, walletVersion: wallet.wallet_version };
+  }
+
+  const sectionRows: Record<'profile' | 'stats' | 'competition' | 'alliance', AutoMergeSectionRow | null> = {
+    profile: await db.prepare('SELECT state_version, schema_version, data_json FROM player_state_sections WHERE player_id = ? AND section_key = ?')
+      .bind(input.playerId, 'profile').first<AutoMergeSectionRow>(),
+    stats: await db.prepare('SELECT state_version, schema_version, data_json FROM player_state_sections WHERE player_id = ? AND section_key = ?')
+      .bind(input.playerId, 'stats').first<AutoMergeSectionRow>(),
+    competition: await db.prepare('SELECT state_version, schema_version, data_json FROM player_state_sections WHERE player_id = ? AND section_key = ?')
+      .bind(input.playerId, 'competition').first<AutoMergeSectionRow>(),
+    alliance: await db.prepare('SELECT state_version, schema_version, data_json FROM player_state_sections WHERE player_id = ? AND section_key = ?')
+      .bind(input.playerId, 'alliance').first<AutoMergeSectionRow>(),
+  };
+  const sections: Record<'profile' | 'stats' | 'competition' | 'alliance', Record<string, any>> = {} as never;
+  for (const key of ['profile', 'stats', 'competition', 'alliance'] as const) {
+    const row = sectionRows[key];
+    if (!row || row.schema_version !== 1 || row.state_version !== input.expectedSections[key]) {
+      return { kind: 'conflict', boardVersion: board.snapshot.boardVersion, walletVersion: wallet.wallet_version };
+    }
+    try { sections[key] = JSON.parse(row.data_json) as Record<string, any>; } catch { return { kind: 'board_not_ready' }; }
+    if (!isCanonicalPlayerSection(key, sections[key])) return { kind: 'board_not_ready' };
+  }
+
+  const stats = sections.stats.stats as Record<string, any>;
+  const competition = sections.competition.battlePass as Record<string, any>;
+  const pack = sections.alliance.pack as Record<string, any>;
+  const coopProgress = pack.coopProgress as Record<string, any> | undefined;
+  if (!Number.isSafeInteger(stats.autoMergeBoosters) || stats.autoMergeBoosters < 0 ||
+      !Number.isSafeInteger(stats.totalMerges) || stats.totalMerges < 0 ||
+      !Number.isSafeInteger(competition.xp) || competition.xp < 0 ||
+      !Number.isSafeInteger(coopProgress?.coop_eggs ?? 145) || (coopProgress?.coop_eggs ?? 145) < 0 ||
+      !Number.isSafeInteger(sections.stats.treasury?.energyEarnedToday ?? 0) ||
+      !Number.isSafeInteger(sections.profile.unlockedSlots) || !Number.isSafeInteger(wallet.corn_units) ||
+      wallet.corn_units < 0) return { kind: 'board_not_ready' };
+  if (stats.autoMergeBoosters === 0) return { kind: 'no_booster' };
+
+  const buckets = new Map<string, number[]>();
+  for (const cell of board.snapshot.grid) {
+    if (!cell.locked && cell.item && AUTO_MERGE_NEXT[cell.item]) {
+      const indices = buckets.get(cell.item) ?? [];
+      indices.push(cell.index);
+      buckets.set(cell.item, indices);
+    }
+  }
+  const merges: EggAutoMergePair[] = [];
+  let rawCorn = 0;
+  for (const [itemType, indices] of buckets) {
+    const next = AUTO_MERGE_NEXT[itemType]!;
+    for (let i = 0; i + 1 < indices.length && merges.length < 6; i += 2) {
+      merges.push({ item: next.item, fromIndex: indices[i]!, toIndex: indices[i + 1]! });
+      rawCorn += next.cornValue;
+    }
+    if (merges.length === 6) break;
+  }
+  if (merges.length === 0) return { kind: 'no_pairs' };
+
+  const playerLevels = await db.prepare(
+    'SELECT level FROM player_dragons WHERE player_id = ? ORDER BY id',
+  ).bind(input.playerId).all<{ level: number }>();
+  const totalLevels = (playerLevels.results ?? []).reduce((sum, row) => sum + Math.max(1, row.level), 0);
+  const unlockedSlots = sections.profile.unlockedSlots;
+  const playerTier = Math.max(1, Math.min(10, 1 + Math.floor(totalLevels / 4 + Math.max(0, unlockedSlots - 3))));
+  const cornDelta = applySoftCapDamping(
+    rawCorn, wallet.corn_units, getEnergySoftCap(playerTier), sections.stats.treasury?.energyEarnedToday ?? 0,
+  ).finalGain;
+  if (!Number.isSafeInteger(wallet.corn_units + cornDelta) ||
+      !Number.isSafeInteger(stats.totalMerges + merges.length) ||
+      !Number.isSafeInteger(competition.xp + 8 * merges.length) ||
+      !Number.isSafeInteger((coopProgress?.coop_eggs ?? 145) + merges.length) ||
+      !Number.isSafeInteger((sections.stats.treasury?.energyEarnedToday ?? 0) + cornDelta)) {
+    return { kind: 'board_not_ready' };
+  }
+  const nextBoardVersion = input.expectedBoardVersion + 1;
+  const nextWalletVersion = input.expectedWalletVersion + 1;
+  const nextVersions = {
+    stats: input.expectedSections.stats + 1,
+    competition: input.expectedSections.competition + 1,
+    alliance: input.expectedSections.alliance + 1,
+  };
+  const updatedSections = {
+    stats: {
+      ...sections.stats,
+      stats: { ...stats, autoMergeBoosters: stats.autoMergeBoosters - 1, totalMerges: stats.totalMerges + merges.length },
+      treasury: { ...sections.stats.treasury, energyEarnedToday: (sections.stats.treasury?.energyEarnedToday ?? 0) + cornDelta },
+    },
+    competition: { ...sections.competition, battlePass: { ...competition, xp: competition.xp + 8 * merges.length } },
+    alliance: {
+      ...sections.alliance,
+      pack: { ...pack, coopProgress: { ...(coopProgress ?? {}), coop_eggs: (coopProgress?.coop_eggs ?? 145) + merges.length } },
+    },
+  };
+  const operationMarker = `EXISTS (SELECT 1 FROM player_state_meta
+    WHERE player_id = ? AND last_operation_id = ? AND last_payload_hash = ?)`;
+  const markerBinds = [input.playerId, input.operationId, payloadHash] as const;
+  const writes: Array<{ domain: string; statement: D1PreparedStatement; expectedChanges: number }> = [];
+  writes.push({
+    domain: 'eggBoard', expectedChanges: 1,
+    statement: db.prepare(`UPDATE player_egg_boards SET board_version = board_version + 1, updated_at = ?
+      WHERE player_id = ? AND board_version = ? AND ${operationMarker}
+        AND EXISTS (SELECT 1 FROM player_state_sections WHERE player_id = ? AND section_key = 'profile'
+          AND state_version = ? AND schema_version = 1)`)
+      .bind(input.now ?? Date.now(), input.playerId, input.expectedBoardVersion, ...markerBinds,
+        input.playerId, input.expectedSections.profile),
+  });
+  for (const merge of merges) {
+    writes.push({
+      domain: 'eggBoard', expectedChanges: 2,
+      statement: db.prepare(`UPDATE player_egg_cells
+        SET item_type = CASE cell_index WHEN ? THEN NULL WHEN ? THEN ? ELSE item_type END
+        WHERE player_id = ? AND cell_index IN (?, ?) AND locked = 0
+          AND EXISTS (SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?)
+          AND ${operationMarker}`)
+        .bind(merge.fromIndex, merge.toIndex, merge.item, input.playerId, merge.fromIndex, merge.toIndex,
+          input.playerId, nextBoardVersion, ...markerBinds),
+    });
+  }
+  writes.push({
+    domain: 'wallet', expectedChanges: 1,
+    statement: db.prepare(`UPDATE player_wallets SET corn_units = corn_units + ?, wallet_version = wallet_version + 1,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE player_id = ? AND wallet_version = ?
+      AND corn_units = ? AND ${operationMarker}`)
+      .bind(cornDelta, input.playerId, input.expectedWalletVersion, wallet.corn_units, ...markerBinds),
+  });
+  for (const key of ['stats', 'competition', 'alliance'] as const) {
+    writes.push({
+      domain: `section:${key}`, expectedChanges: 1,
+      statement: db.prepare(`UPDATE player_state_sections SET state_version = state_version + 1, data_json = ?,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE player_id = ? AND section_key = ?
+        AND state_version = ? AND schema_version = 1 AND ${operationMarker}`)
+        .bind(JSON.stringify(updatedSections[key]), input.playerId, key, input.expectedSections[key], ...markerBinds),
+    });
+  }
+  writes.push({
+    domain: 'wallet', expectedChanges: 1,
+    statement: db.prepare(`INSERT INTO wallet_ledger
+      (player_id, currency_code, amount_units, balance_after_units, operation_id, reason, reference_type, reference_id)
+      SELECT ?, 'CORN', ?, ?, ?, 'egg.auto_merge', 'operation', ?
+      WHERE EXISTS (SELECT 1 FROM player_wallets WHERE player_id = ? AND wallet_version = ?)
+        AND ${operationMarker}`)
+      .bind(input.playerId, cornDelta, wallet.corn_units + cornDelta, input.operationId, input.operationId,
+        input.playerId, nextWalletVersion, ...markerBinds),
+  });
+
+  const receipt: EggAutoMergeReceipt = {
+    boardVersion: nextBoardVersion, walletVersion: nextWalletVersion, merges, cornDelta, mergesPerformed: merges.length,
+  };
+  try {
+    const outcome = await runPlayerMutationCoordinator(db, {
+      playerId: input.playerId, operationId: input.operationId, operationType: AUTO_MERGE_OPERATION_TYPE,
+      payloadHash, result: receipt as unknown as import('./playerMutationCoordinator.ts').JsonValue,
+      expectedVersions: {
+        eggBoard: input.expectedBoardVersion, wallet: input.expectedWalletVersion,
+        'section:profile': input.expectedSections.profile,
+        'section:stats': input.expectedSections.stats, 'section:competition': input.expectedSections.competition,
+        'section:alliance': input.expectedSections.alliance,
+      },
+      domainVersionsAfter: {
+        eggBoard: nextBoardVersion, wallet: nextWalletVersion,
+        'section:profile': input.expectedSections.profile,
+        'section:stats': nextVersions.stats, 'section:competition': nextVersions.competition,
+        'section:alliance': nextVersions.alliance,
+      },
+      writes,
+    });
+    if (outcome.kind === 'operation_id_reused') return outcome;
+    const result = outcome.result as unknown as EggAutoMergeReceipt;
+    return outcome.kind === 'replayed' ? { kind: 'replayed', receipt: result } : { kind: 'merged', receipt: result };
+  } catch (error) {
+    const raced = autoMergeDomainReceipt(await findReceipt(db, input.playerId, input.operationId), payloadHash);
+    if (raced === 'reused') return { kind: 'operation_id_reused' };
+    if (raced) return { kind: 'replayed', receipt: raced };
+    const latest = await readPlayerEggBoard(db, input.playerId);
+    const latestWallet = await db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?')
+      .bind(input.playerId).first<{ wallet_version: number }>();
+    const latestSections = await db.prepare(
+      `SELECT section_key, state_version FROM player_state_sections
+        WHERE player_id = ? AND section_key IN ('profile', 'stats', 'competition', 'alliance')`,
+    ).bind(input.playerId).all<{ section_key: 'profile' | 'stats' | 'competition' | 'alliance'; state_version: number }>();
+    const sectionConflict = (latestSections.results ?? []).some((row) =>
+      row.state_version !== input.expectedSections[row.section_key]);
+    if (latest.status === 'ready' && latest.snapshot &&
+        (latest.snapshot.boardVersion !== input.expectedBoardVersion || latestWallet?.wallet_version !== input.expectedWalletVersion || sectionConflict)) {
+      return { kind: 'conflict', boardVersion: latest.snapshot.boardVersion, walletVersion: latestWallet?.wallet_version };
     }
     throw error;
   }

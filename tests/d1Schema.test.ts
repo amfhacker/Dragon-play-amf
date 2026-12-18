@@ -18,7 +18,12 @@ import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdap
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 import { readPlayerCoreState } from '../workers/api/db/playerCoreState.ts';
 import { initializePlayerEggBoard, readPlayerEggBoard } from '../workers/api/db/playerEggBoard.ts';
-import { movePlayerEggCell, placeAllPlayerEggItems, placePlayerEggItem } from '../workers/api/db/playerEggIntents.ts';
+import {
+  autoMergePlayerEggItems,
+  movePlayerEggCell,
+  placeAllPlayerEggItems,
+  placePlayerEggItem,
+} from '../workers/api/db/playerEggIntents.ts';
 
 const root = join(import.meta.dirname, '..');
 const legacyMigration = [
@@ -1449,5 +1454,198 @@ test('egg place-all rolls back board, cells, queue, receipt, and watermark when 
   assert.equal(count(db, 'operation_receipts'), 0);
   assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
     .get('player-1'), undefined);
+  db.close();
+});
+
+function seedAutoMergePlayer(
+  db: DatabaseSync,
+  items: Array<{ index: number; item: string }>,
+  boosterCount = 1,
+): void {
+  const state = createInitialGameState();
+  const sections = splitGameState(state);
+  (sections.stats.stats as Record<string, unknown>).autoMergeBoosters = boosterCount;
+  (sections.stats.stats as Record<string, unknown>).totalMerges = 4;
+  (sections.competition.battlePass as Record<string, unknown>).xp = 10;
+  const coopProgress = (sections.alliance.pack as Record<string, unknown>).coopProgress as Record<string, unknown>;
+  coopProgress.coop_eggs = 145;
+
+  db.prepare('INSERT INTO player_wallets (player_id, corn_units) VALUES (?, 0)').run('player-1');
+  for (const [section, data] of Object.entries({
+    profile: sections.profile,
+    stats: sections.stats,
+    competition: sections.competition,
+    alliance: sections.alliance,
+  })) {
+    db.prepare(`INSERT INTO player_state_sections (player_id, section_key, state_version, schema_version, data_json)
+      VALUES (?, ?, 1, 1, ?)`).run('player-1', section, JSON.stringify(data));
+  }
+  db.prepare('UPDATE player_egg_cells SET locked = 1, item_type = NULL WHERE player_id = ?').run('player-1');
+  const setCell = db.prepare(
+    'UPDATE player_egg_cells SET locked = 0, item_type = ? WHERE player_id = ? AND cell_index = ?',
+  );
+  for (const { index, item } of items) setCell.run(item, 'player-1', index);
+}
+
+function readSectionData(db: DatabaseSync, section: string): Record<string, any> {
+  const row = db.prepare('SELECT data_json FROM player_state_sections WHERE player_id = ? AND section_key = ?')
+    .get('player-1', section) as { data_json: string };
+  return JSON.parse(row.data_json) as Record<string, any>;
+}
+
+test('egg auto-merge pairs cells by first-seen item order, ascending indices, and a six-pair batch cap', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  seedAutoMergePlayer(db, [
+    { index: 0, item: 'egg_1' }, { index: 1, item: 'grapes' },
+    { index: 2, item: 'egg_1' }, { index: 3, item: 'grapes' },
+    { index: 4, item: 'egg_1' }, { index: 5, item: 'grapes' },
+    { index: 6, item: 'egg_1' }, { index: 7, item: 'grapes' },
+    { index: 8, item: 'egg_1' }, { index: 9, item: 'grapes' },
+    { index: 10, item: 'egg_1' }, { index: 11, item: 'grapes' },
+    { index: 13, item: 'grapes' }, { index: 15, item: 'grapes' },
+    { index: 17, item: 'egg_love' }, { index: 19, item: 'chest' },
+  ]);
+  const input = {
+    playerId: 'player-1', operationId: 'egg-auto-merge-order-01', expectedBoardVersion: 1,
+    expectedWalletVersion: 1, expectedSections: { profile: 1, stats: 1, competition: 1, alliance: 1 },
+  };
+
+  const result = await autoMergePlayerEggItems(d1, input);
+  assert.equal(result.kind, 'merged');
+  if (result.kind !== 'merged') throw new Error('expected merged result');
+  assert.deepEqual(result.receipt.merges, [
+    { item: 'egg_2', fromIndex: 0, toIndex: 2 },
+    { item: 'egg_2', fromIndex: 4, toIndex: 6 },
+    { item: 'egg_2', fromIndex: 8, toIndex: 10 },
+    { item: 'chalice', fromIndex: 1, toIndex: 3 },
+    { item: 'chalice', fromIndex: 5, toIndex: 7 },
+    { item: 'chalice', fromIndex: 9, toIndex: 11 },
+  ]);
+  const after = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(after.snapshot?.boardVersion, 2);
+  assert.equal(after.snapshot?.grid[0]?.item, null);
+  assert.equal(after.snapshot?.grid[2]?.item, 'egg_2');
+  assert.equal(after.snapshot?.grid[12]?.locked, true);
+  assert.equal(after.snapshot?.grid[13]?.item, 'grapes');
+  assert.equal(after.snapshot?.grid[17]?.item, 'egg_love');
+  assert.equal(after.snapshot?.grid[19]?.item, 'chest');
+  assert.equal((db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get('player-1') as { corn_units: number }).corn_units, 285);
+  assert.equal((db.prepare('SELECT amount_units FROM wallet_ledger WHERE player_id = ?').get('player-1') as { amount_units: number }).amount_units, 285);
+  assert.equal(readSectionData(db, 'stats').stats.autoMergeBoosters, 0);
+  assert.equal(readSectionData(db, 'stats').stats.totalMerges, 10);
+  assert.equal(readSectionData(db, 'competition').battlePass.xp, 58);
+  assert.equal(readSectionData(db, 'alliance').pack.coopProgress.coop_eggs, 151);
+  db.close();
+});
+
+test('egg auto-merge performs no writes without a pair or booster', async () => {
+  for (const scenario of [
+    { id: 'egg-auto-merge-no-pair-01', items: [{ index: 0, item: 'egg_1' }], boosters: 1 },
+    { id: 'egg-auto-merge-no-booster-01', items: [{ index: 0, item: 'egg_1' }, { index: 1, item: 'egg_1' }], boosters: 0 },
+  ]) {
+    const db = createDb();
+    addPlayer(db);
+    const d1 = createD1Adapter(db);
+    await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+    seedAutoMergePlayer(db, scenario.items, scenario.boosters);
+    assert.deepEqual(await autoMergePlayerEggItems(d1, {
+      playerId: 'player-1', operationId: scenario.id, expectedBoardVersion: 1,
+      expectedWalletVersion: 1, expectedSections: { profile: 1, stats: 1, competition: 1, alliance: 1 },
+    }), { kind: scenario.boosters ? 'no_pairs' : 'no_booster' });
+    assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 1);
+    assert.equal((db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get('player-1') as { wallet_version: number }).wallet_version, 1);
+    assert.equal((db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get('player-1') as { corn_units: number }).corn_units, 0);
+    assert.equal(count(db, 'wallet_ledger'), 0);
+    assert.equal(count(db, 'operation_receipts'), 0);
+    assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
+    db.close();
+  }
+});
+
+test('egg auto-merge applies server soft-cap damping to summed CORN and records only the damped reward', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  seedAutoMergePlayer(db, [{ index: 0, item: 'egg_1' }, { index: 1, item: 'egg_1' }]);
+  db.prepare('UPDATE player_wallets SET corn_units = 5000 WHERE player_id = ?').run('player-1');
+  const result = await autoMergePlayerEggItems(d1, {
+    playerId: 'player-1', operationId: 'egg-auto-merge-soft-cap-01', expectedBoardVersion: 1,
+    expectedWalletVersion: 1, expectedSections: { profile: 1, stats: 1, competition: 1, alliance: 1 },
+  });
+  assert.equal(result.kind, 'merged');
+  if (result.kind !== 'merged') throw new Error('expected merged result');
+  assert.equal(result.receipt.cornDelta, 16);
+  assert.equal((db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get('player-1') as { corn_units: number }).corn_units, 5016);
+  assert.equal((db.prepare('SELECT amount_units FROM wallet_ledger WHERE player_id = ?').get('player-1') as { amount_units: number }).amount_units, 16);
+  assert.equal(readSectionData(db, 'stats').treasury.energyEarnedToday, 16);
+  assert.equal(readSectionData(db, 'stats').stats.totalEggsHatched, 0);
+  assert.equal(readSectionData(db, 'stats').stats.hearts, 300);
+  db.close();
+});
+
+test('egg auto-merge replays once and rejects a reused operation id with changed payload', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  seedAutoMergePlayer(db, [{ index: 0, item: 'egg_1' }, { index: 1, item: 'egg_1' }]);
+  const input = {
+    playerId: 'player-1', operationId: 'egg-auto-merge-replay-01', expectedBoardVersion: 1,
+    expectedWalletVersion: 1, expectedSections: { profile: 1, stats: 1, competition: 1, alliance: 1 },
+  };
+  const first = await autoMergePlayerEggItems(d1, input);
+  assert.equal(first.kind, 'merged');
+  assert.deepEqual(await autoMergePlayerEggItems(d1, input), { kind: 'replayed', receipt: (first as any).receipt });
+  assert.deepEqual(await autoMergePlayerEggItems(d1, { ...input, expectedWalletVersion: 2 }), { kind: 'operation_id_reused' });
+  assert.equal((db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get('player-1') as { corn_units: number }).corn_units, 20);
+  assert.equal(count(db, 'wallet_ledger'), 1);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  db.close();
+});
+
+test('egg auto-merge allows one same-version writer and conflicts its competitor', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  seedAutoMergePlayer(db, [{ index: 0, item: 'egg_1' }, { index: 1, item: 'egg_1' }]);
+  const common = { playerId: 'player-1', expectedBoardVersion: 1, expectedWalletVersion: 1,
+    expectedSections: { profile: 1, stats: 1, competition: 1, alliance: 1 } };
+  const results = await Promise.all([
+    autoMergePlayerEggItems(d1, { ...common, operationId: 'egg-auto-merge-race-left-01' }),
+    autoMergePlayerEggItems(d1, { ...common, operationId: 'egg-auto-merge-race-right-01' }),
+  ]);
+  assert.deepEqual(results.map(({ kind }) => kind).sort(), ['conflict', 'merged']);
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  assert.equal((db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get('player-1') as { corn_units: number }).corn_units, 20);
+  assert.equal(count(db, 'wallet_ledger'), 1);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  db.close();
+});
+
+test('egg auto-merge rolls back board, wallet, sections, ledger, receipt, and watermark on a failed coordinated write', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  seedAutoMergePlayer(db, [{ index: 0, item: 'egg_1' }, { index: 1, item: 'egg_1' }]);
+  const beforeCells = (await readPlayerEggBoard(d1, 'player-1')).snapshot?.grid.map(({ index, item }) => [index, item]);
+  db.exec(`CREATE TRIGGER test_ignore_auto_merge_stats BEFORE UPDATE ON player_state_sections
+    WHEN OLD.section_key = 'stats' BEGIN SELECT RAISE(IGNORE); END`);
+  await assert.rejects(autoMergePlayerEggItems(d1, {
+    playerId: 'player-1', operationId: 'egg-auto-merge-rollback-01', expectedBoardVersion: 1,
+    expectedWalletVersion: 1, expectedSections: { profile: 1, stats: 1, competition: 1, alliance: 1 },
+  }));
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 1);
+  assert.deepEqual((await readPlayerEggBoard(d1, 'player-1')).snapshot?.grid.map(({ index, item }) => [index, item]), beforeCells);
+  assert.equal((db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?').get('player-1') as { corn_units: number }).corn_units, 0);
+  assert.equal((db.prepare('SELECT wallet_version FROM player_wallets WHERE player_id = ?').get('player-1') as { wallet_version: number }).wallet_version, 1);
+  assert.equal(count(db, 'wallet_ledger'), 0);
+  assert.equal(count(db, 'operation_receipts'), 0);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
   db.close();
 });
