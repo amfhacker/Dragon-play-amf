@@ -21,6 +21,7 @@ import { initializePlayerEggBoard, readPlayerEggBoard } from '../workers/api/db/
 import {
   autoMergePlayerEggItems,
   movePlayerEggCell,
+  moveOrMergePlayerEggCell,
   placeAllPlayerEggItems,
   placePlayerEggItem,
 } from '../workers/api/db/playerEggIntents.ts';
@@ -49,7 +50,11 @@ const godCardStateMigrationPath = join(root, 'migrations/d1/0011_player_god_card
 const godCardStateMigration = existsSync(godCardStateMigrationPath)
   ? readFileSync(godCardStateMigrationPath, 'utf8')
   : '';
-const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration, playerSettingsVersionMigration, godCardStateMigration].join('\n');
+const mergeInventoryMigration = readFileSync(join(root, 'migrations/d1/0012_egg_merge_canonical_owners.sql'), 'utf8');
+const mergeProgressMigration = readFileSync(join(root, 'migrations/d1/0013_player_merge_progress.sql'), 'utf8');
+const battlePassProgressMigration = readFileSync(join(root, 'migrations/d1/0014_player_battle_pass_progress.sql'), 'utf8');
+const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration, playerSettingsVersionMigration,
+  godCardStateMigration, mergeInventoryMigration, mergeProgressMigration, battlePassProgressMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -111,6 +116,10 @@ function createD1Adapter(db: DatabaseSync): D1Database {
 function addPlayer(db: DatabaseSync, id = 'player-1', telegramId = '9007199254740993') {
   db.prepare('INSERT INTO players (id, telegram_user_id, first_name) VALUES (?, ?, ?)')
     .run(id, telegramId, 'Synthetic Player');
+}
+
+function addMergeProgress(db: DatabaseSync, id = 'player-1') {
+  db.prepare('INSERT INTO player_merge_progress (player_id) VALUES (?)').run(id);
 }
 
 function count(db: DatabaseSync, table: string): number {
@@ -1248,6 +1257,141 @@ test('egg-board move intent is idempotent, rejects reused IDs and invalid game m
   assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1')?.state_version, 1);
   assert.equal(count(db, 'operation_receipts'), 1);
   assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  db.close();
+});
+
+test('egg.move_or_merge writes board and canonical merge progress without requiring a charge', async () => {
+  const db = createDb();
+  addPlayer(db);
+  addMergeProgress(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = ? WHERE player_id = ? AND cell_index = ?')
+    .run('egg_1', 'player-1', 13);
+
+  const input = {
+    playerId: 'player-1', operationId: 'egg-manual-merge-next-0001',
+    expectedBoardVersion: 1, expectedMergeProgressVersion: 1, fromIndex: 6, toIndex: 13,
+  };
+  const result = await moveOrMergePlayerEggCell(d1, input);
+  assert.deepEqual(result, {
+    kind: 'merged', receipt: { boardVersion: 2, mergeProgressVersion: 2, fromIndex: 6, toIndex: 13, resultItem: 'egg_2' },
+  });
+  const after = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(after.snapshot?.boardVersion, 2);
+  assert.equal(after.snapshot?.grid[6]?.item, null);
+  assert.equal(after.snapshot?.grid[13]?.item, 'egg_2');
+  assert.deepEqual({ ...db.prepare(`SELECT progress_version, total_merges, total_eggs_hatched, hearts
+    FROM player_merge_progress WHERE player_id = ?`).get('player-1') as object },
+  { progress_version: 2, total_merges: 1, total_eggs_hatched: 1, hearts: 12 });
+  assert.equal(count(db, 'operation_receipts'), 1);
+  const mergeReceiptRow = db.prepare('SELECT result_json FROM operation_receipts WHERE operation_id = ?')
+    .get(input.operationId) as { result_json: string };
+  const mergeReceiptEnvelope = JSON.parse(mergeReceiptRow.result_json) as Record<string, unknown>;
+  assert.deepEqual(mergeReceiptEnvelope.domainVersionsBefore, { eggBoard: 1, mergeProgress: 1 });
+  assert.deepEqual(mergeReceiptEnvelope.domainVersionsAfter, { eggBoard: 2, mergeProgress: 2 });
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM inventory WHERE player_id = ?').get('player-1')?.count, 0);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
+    .get('player-1')?.state_version, 1);
+  assert.deepEqual(await moveOrMergePlayerEggCell(d1, input), { kind: 'replayed', receipt: result.receipt });
+  assert.deepEqual(await moveOrMergePlayerEggCell(d1, { ...input, toIndex: 8 }), { kind: 'operation_id_reused' });
+  assert.equal(count(db, 'operation_receipts'), 1);
+  db.close();
+});
+
+test('egg.move_or_merge permits one same-version writer and reports stale board/progress CAS', async () => {
+  const db = createDb();
+  addPlayer(db);
+  addMergeProgress(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = ? WHERE player_id = ? AND cell_index = ?')
+    .run('egg_1', 'player-1', 13);
+
+  const [left, right] = await Promise.all([
+    moveOrMergePlayerEggCell(d1, { playerId: 'player-1', operationId: 'egg-merge-race-left-001', expectedBoardVersion: 1, expectedMergeProgressVersion: 1, fromIndex: 6, toIndex: 13 }),
+    moveOrMergePlayerEggCell(d1, { playerId: 'player-1', operationId: 'egg-merge-race-right-01', expectedBoardVersion: 1, expectedMergeProgressVersion: 1, fromIndex: 7, toIndex: 18 }),
+  ]);
+  assert.deepEqual([left.kind, right.kind].sort(), ['conflict', 'merged']);
+  assert.equal(count(db, 'operation_receipts'), 1);
+  assert.equal((await readPlayerEggBoard(d1, 'player-1')).snapshot?.boardVersion, 2);
+  assert.equal(db.prepare('SELECT total_merges FROM player_merge_progress WHERE player_id = ?').get('player-1')?.total_merges, 1);
+
+  const stale = await moveOrMergePlayerEggCell(d1, {
+    playerId: 'player-1', operationId: 'egg-merge-stale-cas-001', expectedBoardVersion: 1,
+    expectedMergeProgressVersion: 1, fromIndex: 7, toIndex: 18,
+  });
+  assert.deepEqual(stale, { kind: 'conflict', boardVersion: 2, mergeProgressVersion: 2 });
+  assert.equal(count(db, 'operation_receipts'), 1);
+  db.close();
+});
+
+test('egg.move_or_merge rolls back board, cells, progress, watermark and receipt on injected batch failure', async () => {
+  const db = createDb();
+  addPlayer(db);
+  addMergeProgress(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = ? WHERE player_id = ? AND cell_index = ?')
+    .run('egg_1', 'player-1', 13);
+  const failingD1: D1Database = {
+    ...d1,
+    async batch<T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      db.exec('BEGIN');
+      try {
+        const results: D1Result<T>[] = [];
+        for (const [index, statement] of statements.entries()) {
+          if (index === 10) throw new Error('injected merge failure after progress CAS');
+          results.push(await statement.run<T>());
+        }
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  await assert.rejects(moveOrMergePlayerEggCell(failingD1, {
+    playerId: 'player-1', operationId: 'egg-merge-rollback-001', expectedBoardVersion: 1,
+    expectedMergeProgressVersion: 1, fromIndex: 6, toIndex: 13,
+  }), /injected merge failure after progress CAS/);
+  const after = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(after.snapshot?.boardVersion, 1);
+  assert.equal(after.snapshot?.grid[6]?.item, 'egg_1');
+  assert.equal(after.snapshot?.grid[13]?.item, 'egg_1');
+  assert.deepEqual({ ...db.prepare(`SELECT progress_version, total_merges, total_eggs_hatched, hearts
+    FROM player_merge_progress WHERE player_id = ?`).get('player-1') as object },
+  { progress_version: 1, total_merges: 0, total_eggs_hatched: 0, hearts: 0 });
+  assert.equal(count(db, 'operation_receipts'), 0);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
+  db.close();
+});
+
+test('egg-board move intent refuses matching items without a next tier and performs no write', async () => {
+  const db = createDb();
+  addPlayer(db);
+  addMergeProgress(db);
+  const d1 = createD1Adapter(db);
+  await initializePlayerEggBoard(d1, 'player-1', 1700000000123);
+  db.prepare('UPDATE player_egg_cells SET item_type = ? WHERE player_id = ? AND cell_index IN (?, ?)')
+    .run('egg_love', 'player-1', 6, 13);
+
+  const result = await moveOrMergePlayerEggCell(d1, {
+    playerId: 'player-1', operationId: 'egg-manual-merge-max-0001',
+    expectedBoardVersion: 1, expectedMergeProgressVersion: 1, fromIndex: 6, toIndex: 13,
+  });
+
+  assert.deepEqual(result, { kind: 'invalid_move', reason: 'no_next_tier' });
+  const after = await readPlayerEggBoard(d1, 'player-1');
+  assert.equal(after.snapshot?.boardVersion, 1);
+  assert.equal(after.snapshot?.grid[6]?.item, 'egg_love');
+  assert.equal(after.snapshot?.grid[13]?.item, 'egg_love');
+  assert.equal(count(db, 'operation_receipts'), 0);
+  assert.equal(db.prepare('SELECT progress_version FROM player_merge_progress WHERE player_id = ?')
+    .get('player-1')?.progress_version, 1);
+  assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?')
+    .get('player-1'), undefined);
   db.close();
 });
 

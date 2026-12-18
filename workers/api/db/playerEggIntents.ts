@@ -6,6 +6,7 @@ import { applySoftCapDamping, getEnergySoftCap } from '../../../src/utils/econom
 import { EGG_ITEM_META } from '../../../src/data/eggItemCatalog.ts';
 
 const OPERATION_TYPE = 'egg-board.move.v1';
+const MOVE_OR_MERGE_OPERATION_TYPE = 'egg.move_or_merge.v1';
 const COORDINATOR_RECEIPT_TYPE = 'player.mutation.coordinator.v1';
 const CELL_COUNT = 30;
 
@@ -22,6 +23,23 @@ export type EggBoardMoveResult =
   | { kind: 'board_not_ready' }
   | { kind: 'invalid_request' }
   | { kind: 'invalid_move'; reason: 'same_cell' | 'source_empty_or_locked' | 'target_locked' | 'merge_requires_separate_intent' };
+
+export interface EggMoveOrMergeReceipt {
+  boardVersion: number;
+  mergeProgressVersion: number;
+  fromIndex: number;
+  toIndex: number;
+  resultItem: string;
+}
+
+export type EggMoveOrMergeResult =
+  | { kind: 'merged' | 'replayed'; receipt: EggMoveOrMergeReceipt }
+  | { kind: 'conflict'; boardVersion: number; mergeProgressVersion: number }
+  | { kind: 'operation_id_reused' }
+  | { kind: 'board_not_ready' }
+  | { kind: 'merge_progress_not_ready' }
+  | { kind: 'invalid_request' }
+  | { kind: 'invalid_move'; reason: 'same_cell' | 'source_empty_or_locked' | 'target_locked' | 'items_not_matching' | 'no_next_tier' };
 
 interface ReceiptRow {
   operation_type: unknown;
@@ -87,7 +105,7 @@ function parseReceipt(row: ReceiptRow | null): StoredReceipt | null {
 
 /**
  * Moves an item into an empty unlocked cell or swaps it with a different item.
- * Equal-item merges are deliberately rejected until their server-side rewards and rules exist.
+ * Equal-item merges use the separate narrow moveOrMergePlayerEggCell intent below.
  * The caller must derive playerId from a verified server session; this helper is not an HTTP route.
  */
 export async function movePlayerEggCell(
@@ -224,6 +242,154 @@ export async function movePlayerEggCell(
   return outcome.kind === 'replayed'
     ? { kind: 'replayed', receipt }
     : { kind: 'moved', receipt };
+}
+
+/**
+ * Performs the deliberately narrow manual-merge contract: board cells plus
+ * player_merge_progress only. No booster, wallet, pass, task, alliance, Fortune,
+ * or modifier state is read or written by this intent.
+ */
+export async function moveOrMergePlayerEggCell(
+  db: D1Database,
+  input: {
+    playerId: string;
+    operationId: string;
+    expectedBoardVersion: number;
+    expectedMergeProgressVersion: number;
+    fromIndex: number;
+    toIndex: number;
+    now?: number;
+  },
+): Promise<EggMoveOrMergeResult> {
+  if (
+    typeof input.playerId !== 'string' || input.playerId.length === 0 ||
+    typeof input.operationId !== 'string' || input.operationId.length < 16 || input.operationId.length > 128 ||
+    !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
+    !isSafeIntegerAtLeast(input.expectedBoardVersion, 1) || input.expectedBoardVersion === Number.MAX_SAFE_INTEGER ||
+    !isSafeIntegerAtLeast(input.expectedMergeProgressVersion, 1) || input.expectedMergeProgressVersion === Number.MAX_SAFE_INTEGER ||
+    !isCellIndex(input.fromIndex) || !isCellIndex(input.toIndex) ||
+    (input.now !== undefined && !isSafeIntegerAtLeast(input.now, 0))
+  ) return { kind: 'invalid_request' };
+
+  const payloadHash = await hashPayload(JSON.stringify({
+    operationType: MOVE_OR_MERGE_OPERATION_TYPE,
+    expectedBoardVersion: input.expectedBoardVersion,
+    expectedMergeProgressVersion: input.expectedMergeProgressVersion,
+    fromIndex: input.fromIndex,
+    toIndex: input.toIndex,
+  }));
+  const prior = await findReceipt(db, input.playerId, input.operationId);
+  if (prior) {
+    if (prior.operation_type !== MOVE_OR_MERGE_OPERATION_TYPE || typeof prior.result_json !== 'string') {
+      return { kind: 'operation_id_reused' };
+    }
+    try {
+      const envelope = JSON.parse(prior.result_json) as Record<string, unknown>;
+      const result = envelope.result as Partial<EggMoveOrMergeReceipt> | undefined;
+      if (envelope.coordinator !== COORDINATOR_RECEIPT_TYPE || envelope.payloadHash !== payloadHash ||
+          !result || !isSafeIntegerAtLeast(result.boardVersion, 1) ||
+          !isSafeIntegerAtLeast(result.mergeProgressVersion, 1) || !isCellIndex(result.fromIndex) ||
+          !isCellIndex(result.toIndex) || typeof result.resultItem !== 'string') {
+        return { kind: 'operation_id_reused' };
+      }
+      return { kind: 'replayed', receipt: result as EggMoveOrMergeReceipt };
+    } catch {
+      return { kind: 'operation_id_reused' };
+    }
+  }
+
+  const board = await readPlayerEggBoard(db, input.playerId);
+  if (board.status !== 'ready' || !board.snapshot) return { kind: 'board_not_ready' };
+  const progress = await db.prepare(
+    `SELECT progress_version, total_merges, total_eggs_hatched, hearts
+       FROM player_merge_progress WHERE player_id = ? LIMIT 1`,
+  ).bind(input.playerId).first<{
+    progress_version: number; total_merges: number; total_eggs_hatched: number; hearts: number;
+  }>();
+  if (!progress) return { kind: 'merge_progress_not_ready' };
+  if (board.snapshot.boardVersion !== input.expectedBoardVersion ||
+      progress.progress_version !== input.expectedMergeProgressVersion) {
+    return { kind: 'conflict', boardVersion: board.snapshot.boardVersion, mergeProgressVersion: progress.progress_version };
+  }
+  if (input.fromIndex === input.toIndex) return { kind: 'invalid_move', reason: 'same_cell' };
+
+  const source = board.snapshot.grid[input.fromIndex];
+  const target = board.snapshot.grid[input.toIndex];
+  if (!source || source.locked || !source.item) return { kind: 'invalid_move', reason: 'source_empty_or_locked' };
+  if (!target || target.locked) return { kind: 'invalid_move', reason: 'target_locked' };
+  if (!target.item || target.item !== source.item) return { kind: 'invalid_move', reason: 'items_not_matching' };
+  const resultItem = EGG_ITEM_META[source.item]?.next;
+  if (!resultItem) return { kind: 'invalid_move', reason: 'no_next_tier' };
+  const nextBoardVersion = input.expectedBoardVersion + 1;
+  const nextProgressVersion = input.expectedMergeProgressVersion + 1;
+  const heartDelta = resultItem === 'egg_love' ? 140 : 12;
+  const now = input.now ?? Date.now();
+  const operationMarker = `EXISTS (
+    SELECT 1 FROM player_state_meta
+     WHERE player_id = ? AND last_operation_id = ? AND last_payload_hash = ?
+  )`;
+  const markerBinds = [input.playerId, input.operationId, payloadHash] as const;
+  const boardWrite = db.prepare(
+    `UPDATE player_egg_boards SET board_version = board_version + 1, updated_at = ?
+      WHERE player_id = ? AND schema_version = 1 AND board_version = ? AND ${operationMarker}
+        AND EXISTS (SELECT 1 FROM player_egg_cells WHERE player_id = ? AND cell_index = ? AND item_type = ? AND locked = 0)
+        AND EXISTS (SELECT 1 FROM player_egg_cells WHERE player_id = ? AND cell_index = ? AND item_type = ? AND locked = 0)`,
+  ).bind(now, input.playerId, input.expectedBoardVersion, ...markerBinds,
+    input.playerId, input.fromIndex, source.item, input.playerId, input.toIndex, target.item);
+  const cellsWrite = db.prepare(
+    `UPDATE player_egg_cells SET item_type = CASE cell_index WHEN ? THEN NULL WHEN ? THEN ? ELSE item_type END
+      WHERE player_id = ? AND cell_index IN (?, ?) AND EXISTS (
+        SELECT 1 FROM player_egg_boards WHERE player_id = ? AND board_version = ?
+      ) AND ${operationMarker}`,
+  ).bind(input.fromIndex, input.toIndex, resultItem, input.playerId, input.fromIndex, input.toIndex,
+    input.playerId, nextBoardVersion, ...markerBinds);
+  const progressWrite = db.prepare(
+    `UPDATE player_merge_progress
+        SET progress_version = progress_version + 1, total_merges = total_merges + 1,
+            total_eggs_hatched = total_eggs_hatched + 1, hearts = hearts + ?, updated_at = ?
+      WHERE player_id = ? AND progress_version = ? AND total_merges = ?
+        AND total_eggs_hatched = ? AND hearts = ? AND ${operationMarker}`,
+  ).bind(heartDelta, now, input.playerId, input.expectedMergeProgressVersion,
+    progress.total_merges, progress.total_eggs_hatched, progress.hearts, ...markerBinds);
+  const receipt = {
+    boardVersion: nextBoardVersion,
+    mergeProgressVersion: nextProgressVersion,
+    fromIndex: input.fromIndex,
+    toIndex: input.toIndex,
+    resultItem,
+  };
+
+  try {
+    const outcome = await runPlayerMutationCoordinator(db, {
+      playerId: input.playerId,
+      operationId: input.operationId,
+      operationType: MOVE_OR_MERGE_OPERATION_TYPE,
+      payloadHash,
+      result: receipt,
+      expectedVersions: { eggBoard: input.expectedBoardVersion, mergeProgress: input.expectedMergeProgressVersion },
+      domainVersionsAfter: { eggBoard: nextBoardVersion, mergeProgress: nextProgressVersion },
+      writes: [
+        { domain: 'eggBoard', statement: boardWrite, expectedChanges: 1 },
+        { domain: 'eggBoard', statement: cellsWrite, expectedChanges: 2 },
+        { domain: 'mergeProgress', statement: progressWrite, expectedChanges: 1 },
+      ],
+    });
+    if (outcome.kind === 'operation_id_reused') return { kind: 'operation_id_reused' };
+    const result = outcome.result as EggMoveOrMergeReceipt;
+    return outcome.kind === 'replayed' ? { kind: 'replayed', receipt: result } : { kind: 'merged', receipt: result };
+  } catch (error) {
+    const [latestBoard, latestProgress] = await Promise.all([
+      readPlayerEggBoard(db, input.playerId),
+      db.prepare('SELECT progress_version FROM player_merge_progress WHERE player_id = ? LIMIT 1')
+        .bind(input.playerId).first<{ progress_version: number }>(),
+    ]);
+    if (latestBoard.status === 'ready' && latestBoard.snapshot && latestProgress &&
+        (latestBoard.snapshot.boardVersion !== input.expectedBoardVersion ||
+         latestProgress.progress_version !== input.expectedMergeProgressVersion)) {
+      return { kind: 'conflict', boardVersion: latestBoard.snapshot.boardVersion, mergeProgressVersion: latestProgress.progress_version };
+    }
+    throw error;
+  }
 }
 
 
