@@ -19,6 +19,16 @@
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  :focus-visible {
+    outline: 2px solid #facc15;
+    outline-offset: 2px;
+  }
 }
 
 .pt-safe {

@@ -229,12 +229,12 @@ export function App() {
     <div className="h-full w-full flex flex-col bg-[#0b0d14] text-slate-100 overflow-hidden select-none">
       {cloudStateNotice}
       {/* Persistent Streamlined Top Bar */}
-      <header className="pt-safe shrink-0 min-h-14 px-2 sm:px-5 bg-[#12151f] border-b border-slate-800/90 flex items-center justify-between gap-1.5 z-20">
+      <header className="pt-safe shrink-0 min-h-16 px-2 sm:px-5 bg-[#12151f] border-b border-slate-800/90 flex items-center justify-between gap-1.5 z-20">
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             onClick={() => setModal('PAUSE')}
             title="القائمة والإعدادات"
-            className="flex items-center gap-1.5 px-2.5 h-9 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-amber-400/50 cursor-pointer shrink-0"
+            className="flex items-center gap-1.5 px-2.5 min-h-11 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-amber-400/50 cursor-pointer shrink-0"
           >
             <span className="w-5 h-5 rounded-md bg-amber-400/20 text-amber-400 flex items-center justify-center text-xs font-black">
               🐉
@@ -251,7 +251,7 @@ export function App() {
             }}
             aria-label="صندوق AMF والمحفظة"
             title="صندوق AMF والمحفظة"
-            className="w-9 h-9 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-sky-400/60 flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+            className="w-11 h-11 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-sky-400/60 flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
           >
             <Wallet className="w-4 h-4" />
           </button>
@@ -264,7 +264,7 @@ export function App() {
             }}
             aria-label="التصنيفات والمسابقات"
             title="التصنيفات والمسابقات"
-            className="w-9 h-9 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-amber-400/60 flex items-center justify-center text-amber-300 cursor-pointer shrink-0"
+            className="w-11 h-11 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-amber-400/60 flex items-center justify-center text-amber-300 cursor-pointer shrink-0"
           >
             <Trophy className="w-4 h-4" />
           </button>
@@ -290,7 +290,7 @@ export function App() {
           <button
             onClick={handleToggleMute}
             aria-label={state.muted ? 'تشغيل الصوت' : 'كتم الصوت'}
-            className="w-9 h-9 rounded-xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer shrink-0"
+            className="w-11 h-11 rounded-xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer shrink-0"
           >
             {state.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-amber-400" />}
           </button>
@@ -491,7 +491,7 @@ export function App() {
       </main>
 
       {/* Persistent 6-Tab Bottom Navigation Bar */}
-      <nav className="pb-safe shrink-0 min-h-16 bg-[#12151f] border-t border-slate-800/90 px-1 flex items-center justify-around z-20">
+      <nav className="pb-safe shrink-0 min-h-[72px] bg-[#12151f] border-t border-slate-800/90 px-1 flex items-center justify-around gap-0.5 z-20">
         {[
           { id: 'MARKET' as MainTab, label: 'المتجر', icon: TrendingUp, badge: 0 },
           { id: 'EGGS' as MainTab, label: 'البيض', icon: Egg, badge: state.eggQueue.length },
@@ -513,6 +513,7 @@ export function App() {
           return (
             <button
               key={item.id}
+              aria-current={active ? 'page' : undefined}
               onClick={() => {
                 soundFX.playTabSwitch();
                 triggerTelegramHaptic('light');
@@ -521,8 +522,8 @@ export function App() {
                 }
                 setActiveTab(item.id);
               }}
-              className={`relative flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-2xl transition-all cursor-pointer min-w-[50px] min-h-[48px] ${
-                active ? 'text-amber-400' : 'text-slate-400 hover:text-slate-200'
+              className={`relative flex flex-1 min-w-0 flex-col items-center justify-center gap-1 px-1 py-1.5 rounded-2xl transition-all cursor-pointer min-h-[56px] ${
+                active ? 'bg-amber-400/10 text-amber-300 ring-1 ring-inset ring-amber-400/25' : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <div className="relative">
@@ -533,7 +534,7 @@ export function App() {
                   </span>
                 )}
               </div>
-              <span className="text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap">{item.label}</span>
+              <span className="text-xs font-bold leading-4 whitespace-nowrap">{item.label}</span>
             </button>
           );
         })}
