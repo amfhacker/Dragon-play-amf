@@ -589,18 +589,15 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
   return (
     <div className="h-full w-full overflow-y-auto overscroll-y-contain touch-pan-y">
       <div className="max-w-4xl mx-auto px-3 sm:px-5 py-3 pb-8 space-y-3">
-      {/* Rotating Weekend Event Banner */}
-      <div className="rounded-2xl px-3.5 py-2.5 bg-gradient-to-l from-amber-500/20 via-purple-900/25 to-[#181b24] border border-amber-400/40 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-start gap-2 min-w-0">
-          <Calendar className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-          <div className="min-w-0 leading-snug">
-            <div className="text-xs font-black text-amber-200 flex items-center gap-2 flex-wrap">
-              <span>{activeEvent.title}</span>
-              <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-slate-950/70 text-emerald-300">
-                يتجدد خلال {eventHrsLeft}س {String(eventMinsLeft).padStart(2, '0')}د
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-300 mt-0.5">{activeEvent.desc}</div>
+      <div className="rounded-2xl px-3.5 py-2.5 bg-gradient-to-l from-amber-500/15 via-purple-900/20 to-[#181b24] border border-amber-400/30 flex items-center justify-between gap-2 shrink-0">
+        <div className="min-w-0">
+          <h2 className="text-base font-black text-white leading-tight">الحلبة</h2>
+          <div className="mt-1 flex items-center gap-1.5 min-w-0 text-[11px] text-amber-200">
+            <Calendar className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+            <span className="truncate font-bold">{activeEvent.title}</span>
+            <span className="shrink-0 rounded-md bg-slate-950/70 px-1.5 py-0.5 font-mono-num text-emerald-300" aria-label={`يتجدد خلال ${eventHrsLeft} ساعة و${eventMinsLeft} دقيقة`}>
+              {eventHrsLeft}س {String(eventMinsLeft).padStart(2, '0')}د
+            </span>
           </div>
         </div>
         <button
@@ -609,40 +606,34 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
             onRotateWeekendEvent();
           }}
           title="تبديل فعالية نهاية الأسبوع"
-          className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 hover:border-amber-400 text-[10px] font-bold text-slate-200 flex items-center gap-1 shrink-0 cursor-pointer"
+          aria-label="تبديل فعالية نهاية الأسبوع"
+          className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-slate-900/90 border border-slate-700 hover:border-amber-400 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1 shrink-0 cursor-pointer"
         >
-          <RefreshCw className="w-3 h-3" />
-          <span>تبديل</span>
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">تبديل الحدث</span>
         </button>
       </div>
 
-      {/* League Status Header */}
-      <div className={`rounded-2xl p-3 border ${leagueMeta.border} ${leagueMeta.bg} flex items-center justify-between gap-3 shrink-0`}>
-        <div>
-          <div className="flex items-center gap-2">
-            <Trophy className={`w-5 h-5 ${leagueMeta.color}`} />
+      <div className={`rounded-2xl px-3 py-2.5 border ${leagueMeta.border} ${leagueMeta.bg} space-y-2 shrink-0`}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Trophy className={`w-4 h-4 shrink-0 ${leagueMeta.color}`} />
             <span className={`font-extrabold text-sm ${leagueMeta.color}`}>{leagueMeta.nameAr}</span>
-            <span className="font-mono-num text-xs text-white font-black">
-              {state.league.points} نقطة
-            </span>
           </div>
-          <div className="text-[11px] text-slate-300 mt-0.5 flex flex-wrap items-center gap-2">
-            <span>سلسلة: <strong className="text-amber-300 font-mono-num">{state.league.winStreak} 🔥</strong></span>
-            <span>· جوائز كاملة اليوم: <strong className="font-mono-num text-emerald-300">{Math.max(0, ECONOMY_LIMITS.MAX_DAILY_ARENA_FULL_WINS - (state.treasury.arenaFullWinsToday ?? 0))}/{ECONOMY_LIMITS.MAX_DAILY_ARENA_FULL_WINS}</strong></span>
-            {nextLeague && (
-              <span>· التالي: {nextLeague.nameAr}</span>
-            )}
-          </div>
+          <span className="font-mono-num text-xs text-white font-black whitespace-nowrap">{state.league.points} نقطة</span>
         </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          {nextLeague ? <div className="text-[11px] text-slate-400 min-w-0 truncate">التالي: {nextLeague.nameAr}</div> : <div />}
+          <div className="flex items-center gap-1.5 shrink-0">
           {onOpenRankings && (
             <button
               onClick={() => {
                 soundFX.playTabSwitch();
                 onOpenRankings();
               }}
-              className="px-2.5 py-2 rounded-xl text-xs font-black bg-slate-900/90 border border-amber-400/40 text-amber-300 hover:border-amber-300 flex items-center gap-1 cursor-pointer"
+              title="التصنيفات"
+              aria-label="عرض التصنيفات"
+              className="min-h-[40px] min-w-[40px] px-2.5 py-2 rounded-xl text-xs font-black bg-slate-900/90 border border-amber-400/40 text-amber-300 hover:border-amber-300 flex items-center justify-center gap-1 cursor-pointer"
             >
               <Trophy className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">التصنيفات</span>
@@ -654,21 +645,24 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
               soundFX.playChestOpen();
               onClaimDailyLeague();
             }}
-            className={`px-3 py-2 rounded-xl text-xs font-black shrink-0 flex items-center gap-1.5 ${
+            title={state.league.dailyClaimed ? 'تم استلام جائزة اليوم' : 'استلام جائزة الدوري اليومية'}
+            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-[11px] font-black shrink-0 flex items-center gap-1.5 ${
               state.league.dailyClaimed
                 ? 'bg-slate-800/80 text-slate-400'
                 : 'bg-amber-400 text-slate-950 hover:brightness-105 cursor-pointer'
             }`}
           >
             {state.league.dailyClaimed ? <Check className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>{state.league.dailyClaimed ? 'جائزة اليوم ✓' : 'مكافأة الدوري'}</span>
+            <span>{state.league.dailyClaimed ? 'تمت' : 'استلام الجائزة'}</span>
           </button>
+          </div>
         </div>
       </div>
 
       {/* Arena Sub-Mode Tabs */}
       <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#181b24] border border-slate-800 shrink-0">
         <button
+          aria-pressed={arenaMode === 'DUEL'}
           disabled={duelPhase === 'FIGHTING' || racePhase === 'RACING'}
           onClick={() => {
             soundFX.playTabSwitch();
@@ -681,10 +675,11 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
           }`}
         >
           <Swords className="w-3.5 h-3.5 shrink-0" />
-          <span>معركة 1×1</span>
+          <span>نزال 1×1</span>
         </button>
 
         <button
+          aria-pressed={arenaMode === 'RACE'}
           disabled={duelPhase === 'FIGHTING' || racePhase === 'RACING'}
           onClick={() => {
             soundFX.playTabSwitch();
@@ -697,10 +692,11 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
           }`}
         >
           <Flag className="w-3.5 h-3.5 shrink-0" />
-          <span>سباق التنانين</span>
+          <span>سباق</span>
         </button>
 
         <button
+          aria-pressed={arenaMode === 'LEAGUE'}
           disabled={duelPhase === 'FIGHTING' || racePhase === 'RACING'}
           onClick={() => {
             soundFX.playTabSwitch();
@@ -713,19 +709,19 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
           }`}
         >
           <Trophy className="w-3.5 h-3.5 shrink-0" />
-          <span>التصنيف الدوري</span>
+          <span>الدوري</span>
         </button>
       </div>
 
       {/* === MODE 1: LIVE DUEL === */}
       {arenaMode === 'DUEL' && (
-        <div className={`relative overflow-hidden realistic-card border ${parriedFlash ? 'border-emerald-400' : 'border-slate-800'} rounded-3xl p-4 space-y-4 ${duelShake ? 'animate-hit-shake' : ''}`}>
+        <div className={`relative overflow-hidden realistic-card border ${parriedFlash ? 'border-emerald-400' : 'border-slate-800'} rounded-3xl p-3 space-y-3 ${duelShake ? 'animate-hit-shake' : ''}`}>
           <ColosseumBackdrop />
           <ArenaVfxCanvas ref={vfxRef} />
-          <div className="relative z-10 space-y-4">
+          <div className="relative z-10 space-y-3">
           {duelPhase === 'LOBBY' && (
             <>
-              <div className="flex items-center justify-between bg-slate-900/80 border border-slate-800 rounded-2xl p-3">
+              <div className="flex items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-2.5">
                 <div className="flex items-center gap-3">
                   <DragonIllustration
                     skin={activeDuck.skin}
@@ -733,27 +729,26 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
                     level={activeDuck.level}
                     customLevel={activeDuck.customLevel}
                     showEvolutionEffects={true}
-                    className="w-16 h-16"
+                    className="w-14 h-14"
                     mood="battle"
                   />
-                  <div>
-                    <div className="text-sm font-black text-white">{activeDuck.name}</div>
-                    <div className="text-[11px] font-bold text-amber-300">
-                      مهارة: {duckSkill.name} (م{activeDuck.skillLevel})
-                    </div>
-                    <div className="text-[11px] text-slate-400 font-mono-num">
-                      قوة شاملة: {combatStats.totalPowerScore} ⚡
-                    </div>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-400">تنينك</div>
+                    <div className="text-sm font-black text-white truncate">{activeDuck.name}</div>
+                    <div className="text-xs text-amber-300 font-mono-num">قوة {combatStats.totalPowerScore} ⚡</div>
                   </div>
                 </div>
-                <span className={`text-xs font-black ${RARITY_STYLE[activeDuck.rarity].color}`}>
+                <span className={`text-[11px] font-black shrink-0 ${RARITY_STYLE[activeDuck.rarity].color}`}>
                   {RARITY_STYLE[activeDuck.rarity].labelAr}
                 </span>
               </div>
 
               <div>
-                <div className="text-xs font-bold text-slate-400 mb-2">
-                  اختر منافسك في الحلبة {realPlayerRivals.length > 0 ? '(يشمل لاعبي تيليجرام الحقيقيين!)' : ''}:
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-sm font-black text-white">اختر خصمك</span>
+                  <span className="text-[11px] text-slate-400">
+                    {realPlayerRivals.length > 0 ? `${realPlayerRivals.length} لاعب · تدريب` : 'خصوم تدريب'}
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {combinedRivals.map((rv, idx) => (
@@ -763,7 +758,7 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
                         soundFX.playTabSwitch();
                         setSelectedRivalIdx(idx);
                       }}
-                      className={`rounded-2xl p-2.5 border text-center cursor-pointer transition-all relative ${
+                      className={`rounded-2xl p-2 border text-center cursor-pointer transition-all relative ${
                         selectedRivalIdx === idx
                           ? 'bg-rose-500/15 border-rose-400'
                           : rv.isRealPlayer
@@ -778,23 +773,23 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
                             : 'bg-slate-800/90 text-slate-400'
                         }`}
                       >
-                        {rv.isRealPlayer ? 'لاعب حقيقي' : 'تدريب PvE'}
+                        {rv.isRealPlayer ? 'لاعب' : 'تدريب'}
                       </span>
                       <DragonIllustration
                         skin={rv.skin}
                         level={rv.visualLevel}
                         customLevel={rv.visualCustomLevel}
                         showEvolutionEffects={true}
-                        className="w-14 h-14 mx-auto"
+                        className="w-10 h-10 mx-auto"
                         mood="battle"
                       />
                       <div className="text-[11px] font-black text-white truncate mt-1">
                         {rv.name}
                       </div>
-                      <div className="text-[10px] font-mono-num text-emerald-400">
-                        +{Math.round(rv.rewardCorn * eventMods.arenaEnergyMult).toLocaleString()} طعام
+                      <div className="text-[11px] font-mono-num text-emerald-300">
+                        +{Math.round(rv.rewardCorn * eventMods.arenaEnergyMult).toLocaleString()} 🍖
                       </div>
-                      <div className="text-[10px] font-mono-num text-indigo-300">
+                      <div className="text-[11px] font-mono-num text-indigo-200">
                         {eventMods.starBonusMult > 1 ? `+${rv.rewardStars * eventMods.starBonusMult} ★ · ` : ''}+{rv.medalReward} 🏅 · +{rv.leaguePts} 🏆
                       </div>
                     </button>
@@ -802,47 +797,38 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
                 </div>
               </div>
 
-              {/* Pre-Battle Tactical Comparison Card */}
-              <div className="rounded-2xl bg-slate-950/85 border border-slate-800 p-3 space-y-2.5">
+              <div className="rounded-2xl bg-slate-950/85 border border-slate-800 p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-black text-white">مقارنة ما قبل النزال</span>
-                  <span className={`px-2.5 py-0.5 rounded-lg border text-[10px] font-black ${winVerdict.color}`}>
+                  <span className="text-xs font-bold text-slate-300">فرصتك</span>
+                  <span className={`px-2.5 py-1 rounded-lg border text-[11px] font-black ${winVerdict.color}`}>
                     {winVerdict.label}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-center font-mono-num text-xs">
-                  <div className="rounded-xl bg-slate-900/90 p-2 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">الصحة HP</div>
+                <div className="grid grid-cols-3 gap-1.5 text-center font-mono-num text-xs">
+                  <div className="rounded-xl bg-slate-900/90 p-1.5 border border-slate-800">
+                    <div className="text-[11px] text-slate-400">الصحة</div>
                     <div className="font-black text-emerald-400 mt-0.5">
                       {combatStats.maxHp} <span className="text-slate-500">مقابل</span>{' '}
                       <span className="text-rose-400">{rival.maxHp}</span>
                     </div>
                   </div>
-                  <div className="rounded-xl bg-slate-900/90 p-2 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">قوة الضربة</div>
+                  <div className="rounded-xl bg-slate-900/90 p-1.5 border border-slate-800">
+                    <div className="text-[11px] text-slate-400">الضربة</div>
                     <div className="font-black text-amber-300 mt-0.5">
                       {combatStats.attack} <span className="text-slate-500">مقابل</span>{' '}
                       <span className="text-rose-400">{rival.attackPower}</span>
                     </div>
                   </div>
-                  <div className="rounded-xl bg-slate-900/90 p-2 border border-slate-800">
-                    <div className="text-[10px] text-slate-400">حاسمة</div>
+                  <div className="rounded-xl bg-slate-900/90 p-1.5 border border-slate-800">
+                    <div className="text-[11px] text-slate-400">حسم</div>
                     <div className="font-black text-sky-300 mt-0.5">{combatStats.critChance}%</div>
                   </div>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300 pt-0.5">
-                  <span>
-                    تأثير <strong className="text-amber-300">AMF</strong>: +{combatStats.dmdSynergyPct}% قوة
-                  </span>
-                  <span>
-                    تآزر <strong className="text-rose-300">السرب</strong>:{' '}
-                    {state.pack.joined ? `+${combatStats.packSynergyPct}% مفعّل ✓` : 'انضم للسرب (+10% قوة)'}
-                  </span>
                 </div>
               </div>
 
               <button
                 onClick={startDuel}
+                aria-label={`ابدأ النزال ضد ${rival.name} برسوم دخول ${duelEntryCost}`}
                 className={`w-full min-h-[48px] py-3.5 rounded-2xl font-black text-sm shadow-lg transition-all flex items-center justify-center gap-2 ${
                   state.corn >= duelEntryCost
                     ? 'bg-gradient-to-b from-rose-500 to-rose-600 text-white hover:brightness-110 active:scale-95 cursor-pointer'
@@ -850,9 +836,8 @@ export const ArenaTab: React.FC<ArenaTabProps> = ({
                 }`}
               >
                 <Swords className="w-5 h-5" />
-                <span className="font-mono-num">
-                  بدء النزال الحي ضد {rival.name} · رسوم الدخول: {duelEntryCost} ⚡
-                </span>
+                <span>ابدأ النزال</span>
+                <span className="px-2 py-0.5 rounded-lg bg-black/15 font-mono-num">{duelEntryCost} ⚡</span>
               </button>
             </>
           )}
