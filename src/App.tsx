@@ -14,7 +14,7 @@ import { MainTab } from './types/game';
 import { formatCompactNumber } from './data/gameData';
 import { getTelegramUser, triggerTelegramHaptic } from './utils/telegram';
 import { soundFX } from './utils/sound';
-import { CornIcon, StarIcon } from './components/art/DuckArt';
+import { CornIcon, DmdIcon, StarIcon } from './components/art/DuckArt';
 import { TitleScreen } from './components/TitleScreen';
 import { DucksTab } from './components/tabs/DucksTab';
 import { EggsTab } from './components/tabs/EggsTab';
@@ -251,7 +251,7 @@ export function App() {
             title="رصيد AMF · عرض باقات المتجر"
             className="min-h-11 px-2 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-sky-400/60 flex items-center justify-center gap-1 text-slate-200 cursor-pointer shrink-0"
           >
-            <span className="text-[11px] font-black text-sky-200">AMF</span>
+            <DmdIcon className="w-4 h-4 shrink-0" />
             <span className="font-mono-num text-[11px] sm:text-sm font-black whitespace-nowrap">{state.AMF.toFixed(2)}</span>
           </button>
 
