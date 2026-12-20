@@ -145,7 +145,7 @@ interface GodsTabProps {
   onForgeRelic: (offerId: RelicForgeOffer['id']) => void;
   onActivateGod: (godId: string, payWith: 'AMF' | 'stars') => void;
   onClaimTreasureStep: (threshold: number, stepNumber: number) => void;
-  onOpenExchangeGold: () => void;
+  onOpenAMFPackages: () => void;
 }
 
 function mapInitialSubTab(tab?: 'TREASURES' | 'TASKS' | 'GODS' | 'SHOP'): AllianceMainSubTab {
@@ -207,7 +207,7 @@ export const GodsTab: React.FC<GodsTabProps> = ({
   onForgeRelic,
   onActivateGod,
   onClaimTreasureStep,
-  onOpenExchangeGold,
+  onOpenAMFPackages,
 }) => {
   const [subTab, setSubTab] = useState<AllianceMainSubTab>(mapInitialSubTab(initialSubTab));
   const [rosterSection, setRosterSection] = useState<'MEMBERS' | 'DIVIDENDS' | 'BLESSINGS'>(
@@ -999,7 +999,7 @@ export const GodsTab: React.FC<GodsTabProps> = ({
                 onClaimTreasureStep={onClaimTreasureStep}
                 onConvertBlessingToResearch={onConvertBlessingToResearch}
                 onActivateGod={onActivateGod}
-                onOpenExchangeGold={onOpenExchangeGold}
+                onOpenAMFPackages={onOpenAMFPackages}
               />
             )}
           </>

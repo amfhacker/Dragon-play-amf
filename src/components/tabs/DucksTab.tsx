@@ -412,17 +412,9 @@ export const DucksTab: React.FC<DucksTabProps> = ({
       />
 
       <div className="relative z-10 min-h-full flex flex-col max-w-5xl mx-auto px-3 sm:px-6 pt-1.5 pb-4 gap-2">
-        {/* ZONE 1: Compact Wallet + Active Dragon Summary + Clean 4-Tab Nav */}
+        {/* ZONE 1: Active Dragon Summary + Clean 4-Tab Nav */}
         <div className="relative z-20 flex flex-col items-center gap-1.5 shrink-0">
-          <div className="w-full max-w-lg flex items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-1.5">
-              <DmdIcon className="w-5 h-5" />
-              <span className="font-mono-num text-lg sm:text-2xl font-black tracking-tight text-white">
-                {state.AMF.toFixed(2)}
-              </span>
-              <span className="text-[10px] font-black text-amber-300">AMF</span>
-            </div>
-
+          <div className="w-full max-w-lg flex items-center justify-end gap-2 px-1">
             <div className="flex items-center gap-1.5 text-[10.5px] font-mono-num font-bold">
               <span className={rarityStyle.color}>{rarityStyle.labelAr}</span>
               {activeSize !== 'NORMAL' && (

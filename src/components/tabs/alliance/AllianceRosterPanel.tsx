@@ -14,13 +14,13 @@ import {
   Lock,
   LogOut,
   Megaphone,
+  PackageOpen,
   PieChart,
   RefreshCw,
   Sparkles,
   UserMinus,
   UserPlus,
   Users,
-  Zap,
 } from 'lucide-react';
 import { AllianceMemberRole, AllianceTechId, GameState } from '../../../types/game';
 
@@ -72,7 +72,7 @@ interface AllianceRosterPanelProps {
   onClaimTreasureStep: (threshold: number, stepNumber: number) => void;
   onConvertBlessingToResearch: (godId: string, targetTechId: AllianceTechId) => void;
   onActivateGod: (godId: string, payWith: 'AMF' | 'stars') => void;
-  onOpenExchangeGold: () => void;
+  onOpenAMFPackages: () => void;
 }
 
 export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
@@ -100,7 +100,7 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
   onClaimTreasureStep,
   onConvertBlessingToResearch,
   onActivateGod,
-  onOpenExchangeGold,
+  onOpenAMFPackages,
 }) => {
   const [confirmKickMemberId, setConfirmKickMemberId] = useState<string | null>(null);
   const [confirmTransferMemberId, setConfirmTransferMemberId] = useState<string | null>(null);
@@ -815,11 +815,11 @@ export const AllianceRosterPanel: React.FC<AllianceRosterPanelProps> = ({
               </div>
 
               <button
-                onClick={() => onOpenExchangeGold()}
+                onClick={onOpenAMFPackages}
                 className="w-full py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-black text-amber-300 hover:border-amber-400 cursor-pointer flex items-center justify-center gap-1"
               >
-                <Zap className="w-3.5 h-3.5" />
-                <span>مقايضة ذهب التنانين</span>
+                <PackageOpen className="w-3.5 h-3.5" />
+                <span>باقات AMF</span>
               </button>
             </SectionCard>
           )}

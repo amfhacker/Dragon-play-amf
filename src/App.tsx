@@ -9,7 +9,6 @@ import {
   Trophy,
   Volume2,
   VolumeX,
-  Wallet,
 } from 'lucide-react';
 import { MainTab } from './types/game';
 import { formatCompactNumber } from './data/gameData';
@@ -183,7 +182,6 @@ export function App() {
     handleFlipCoin,
     handleSpinWheel,
     handleRedeemPromo,
-    handleToggleWalletConnect,
     handleToggleMute,
     handleToggleHaptics,
     handleToggleDragonMotion,
@@ -249,11 +247,12 @@ export function App() {
               soundFX.playTabSwitch();
               setModal('WALLET');
             }}
-            aria-label="صندوق AMF والمحفظة"
-            title="صندوق AMF والمحفظة"
-            className="w-11 h-11 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-sky-400/60 flex items-center justify-center text-slate-200 cursor-pointer shrink-0"
+            aria-label={`رصيد AMF ${state.AMF.toFixed(2)}، عرض الباقات`}
+            title="رصيد AMF · عرض باقات المتجر"
+            className="min-h-11 px-2 rounded-xl bg-slate-800/80 border border-slate-700/70 hover:border-sky-400/60 flex items-center justify-center gap-1 text-slate-200 cursor-pointer shrink-0"
           >
-            <Wallet className="w-4 h-4" />
+            <span className="text-[11px] font-black text-sky-200">AMF</span>
+            <span className="font-mono-num text-[11px] sm:text-sm font-black whitespace-nowrap">{state.AMF.toFixed(2)}</span>
           </button>
 
           <button
@@ -416,7 +415,7 @@ export function App() {
             onForgeRelic={handleForgeRelic}
             onActivateGod={handleActivateGod}
             onClaimTreasureStep={handleClaimTreasureStep}
-            onOpenExchangeGold={() => setModal('WALLET')}
+            onOpenAMFPackages={() => setModal('WALLET')}
           />
         )}
 
@@ -467,7 +466,7 @@ export function App() {
             onClaimBuyerAuction={handleClaimBuyerAuction}
             onClaimSellerAuction={handleClaimSellerAuction}
             onBuyMarketGod={(godId) => handleActivateGod(godId, 'stars')}
-            onBuyStorePackage={handleBuyStorePackage}
+            onOpenAMFPackages={() => setModal('WALLET')}
             onWatchRewardedAd={handleWatchRewardedAd}
             adChain={adChain}
             adChainLoading={adChainLoading}
@@ -551,8 +550,7 @@ export function App() {
         onClaimDailyPassDay={handleClaimDailyPassDay}
         onUnlockBattlePassPremium={handleUnlockBattlePassPremium}
         onClaimBattlePassReward={handleClaimBattlePassReward}
-        onToggleWalletConnect={handleToggleWalletConnect}
-        onSwapWallet={handleBarterTrade}
+        onBuyStorePackage={handleBuyStorePackage}
         onToggleMute={handleToggleMute}
         onToggleHaptics={handleToggleHaptics}
         onToggleDragonMotion={handleToggleDragonMotion}

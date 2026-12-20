@@ -8,7 +8,6 @@ import {
   Lock,
   PlayCircle,
   PlusCircle,
-  ShoppingBag,
   Timer,
 } from 'lucide-react';
 import {
@@ -19,7 +18,7 @@ import {
   Duck,
   GameState,
 } from '../../types/game';
-import { RARITY_STYLE, STORE_PACKAGES, formatCompactNumber } from '../../data/gameData';
+import { RARITY_STYLE, formatCompactNumber } from '../../data/gameData';
 import { CornIcon, DragonIllustration, GodIllustration, StarIcon } from '../art/DuckArt';
 import { AuctionMarketFilter, DragonExchangeIndex } from '../market/DragonExchangeIndex';
 import { soundFX } from '../../utils/sound';
@@ -58,7 +57,7 @@ interface MarketTabProps {
   onClaimBuyerAuction?: (auctionId: string) => Promise<void> | void;
   onClaimSellerAuction?: (auctionId: string) => Promise<void> | void;
   onBuyMarketGod: (godId: string) => void;
-  onBuyStorePackage: (packageId: string) => void;
+  onOpenAMFPackages: () => void;
   onWatchRewardedAd: (kind: 'energy' | 'stars' | 'eggs' | 'breed_speedup') => void;
   adChain?: AdChainSnapshot | null;
   adChainLoading?: boolean;
@@ -185,7 +184,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
   onClaimBuyerAuction,
   onClaimSellerAuction,
   onBuyMarketGod,
-  onBuyStorePackage,
+  onOpenAMFPackages,
   adChain = null,
   adChainLoading = false,
   adChainBusyIndex = null,
@@ -760,7 +759,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
               : 'text-slate-300 hover:text-white'
           }`}
         >
-          المتجر والحزم
+          المكافآت
         </button>
         <button
           onClick={() => {
@@ -792,53 +791,18 @@ export const MarketTab: React.FC<MarketTabProps> = ({
 
       {section === 'STORE' ? (
         <div className="space-y-4 pb-6">
-          {/* Store Packages */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-sm font-black text-white flex items-center gap-1.5">
-                <ShoppingBag className="w-4 h-4 text-amber-400" />
-                <span>حزم المتجر الرسمية</span>
-              </h3>
-              <span className="font-mono-num text-[11px] font-bold text-amber-300">
-                10,000 ★ = $200
-              </span>
+          <div className="rounded-2xl border border-sky-400/25 bg-sky-400/5 p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-black text-white">حزم AMF</h3>
+              <p className="text-xs leading-5 text-slate-300">انتقلت الباقات إلى زر رصيد AMF في الشريط العلوي.</p>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {STORE_PACKAGES.map((pkg) => (
-                <div
-                  key={pkg.id}
-                  className="bg-[#181b24] border border-slate-800 hover:border-amber-400/50 rounded-3xl p-4 flex flex-col justify-between gap-3 transition-all"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-black">
-                        {pkg.tag}
-                      </span>
-                      <span className="font-mono-num text-xs font-bold text-amber-300">
-                        متاح فوري
-                      </span>
-                    </div>
-                    <h4 className="text-sm font-black text-white">{pkg.title}</h4>
-                    <div className="flex flex-wrap items-center gap-2 mt-2.5 text-[11px] font-mono-num font-bold">
-                      <span className="text-indigo-300 flex items-center gap-1">
-                        <StarIcon className="w-3.5 h-3.5" /> +{pkg.starsReward.toLocaleString()}
-                      </span>
-                      <span className="text-emerald-400 flex items-center gap-1">
-                        <CornIcon className="w-3.5 h-3.5" /> +{pkg.energyReward.toLocaleString()}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => onBuyStorePackage(pkg.id)}
-                    className="w-full min-h-[44px] py-2.5 rounded-xl bg-gradient-to-b from-[#facc15] to-[#eab308] text-slate-950 font-black text-xs hover:brightness-105 cursor-pointer font-mono-num"
-                  >
-                    اقتناء · ${pkg.priceUsd.toFixed(2)}
-                  </button>
-                </div>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={onOpenAMFPackages}
+              className="min-h-[44px] shrink-0 rounded-xl border border-sky-300/30 bg-sky-400/10 px-3 text-xs font-black text-sky-200 hover:bg-sky-400/20 cursor-pointer"
+            >
+              عرض الباقات
+            </button>
           </div>
 
           {/* سلسلة الإعلانات المتسلسلة (20 إعلان يومياً) */}
