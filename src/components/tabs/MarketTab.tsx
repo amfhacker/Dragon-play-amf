@@ -748,13 +748,13 @@ export const MarketTab: React.FC<MarketTabProps> = ({
 
   return (
     <div className="h-full flex flex-col max-w-4xl mx-auto px-3 sm:px-5 py-3 overflow-y-auto">
-      <div className="flex items-center justify-center gap-3 sm:gap-6 mb-3 shrink-0">
+      <div className="flex items-center justify-center gap-3 sm:gap-6 mb-3 shrink-0 min-w-0">
         <button
           onClick={() => {
             soundFX.playTabSwitch();
             setSection('STORE');
           }}
-          className={`min-h-[40px] px-2 font-display text-sm sm:text-xl font-black tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+          className={`min-h-[40px] flex-1 min-w-0 px-0.5 text-center font-display text-[11px] sm:text-xl leading-tight font-black tracking-wide transition-colors cursor-pointer ${
             section === 'STORE'
               ? 'text-amber-300 border-b-2 border-amber-400'
               : 'text-slate-300 hover:text-white'
@@ -767,7 +767,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
             soundFX.playTabSwitch();
             setSection('DUCKS');
           }}
-          className={`min-h-[40px] px-2 font-display text-sm sm:text-xl font-black tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+          className={`min-h-[40px] flex-1 min-w-0 px-0.5 text-center font-display text-[11px] sm:text-xl leading-tight font-black tracking-wide transition-colors cursor-pointer ${
             section === 'DUCKS'
               ? 'text-amber-300 border-b-2 border-amber-400'
               : 'text-slate-300 hover:text-white'
@@ -780,7 +780,7 @@ export const MarketTab: React.FC<MarketTabProps> = ({
             soundFX.playTabSwitch();
             setSection('GODS');
           }}
-          className={`min-h-[40px] px-2 font-display text-sm sm:text-xl font-black tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+          className={`min-h-[40px] flex-1 min-w-0 px-0.5 text-center font-display text-[11px] sm:text-xl leading-tight font-black tracking-wide transition-colors cursor-pointer ${
             section === 'GODS'
               ? 'text-amber-300 border-b-2 border-amber-400'
               : 'text-slate-300 hover:text-white'
