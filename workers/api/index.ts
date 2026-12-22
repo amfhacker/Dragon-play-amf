@@ -2,6 +2,7 @@ import { findAuthenticatedPlayer, issuePlayerSession, revokePlayerSession } from
 import { upsertVerifiedTelegramPlayer } from './db/players.ts';
 import { readPlayerCoreState } from './db/playerCoreState.ts';
 import { feedDragon } from './db/feedDragon.ts';
+import { readPlayerGameSnapshot, savePlayerGameSnapshot } from './db/playerGameSnapshot.ts';
 import { isNotificationPreferencesPatch, readPlayerState, savePlayerPreferences } from './db/playerState.ts';
 import type { PlayerPreferencesPatch } from './db/playerState.ts';
 import type { D1Database } from './db/types.ts';
@@ -20,6 +21,7 @@ export interface Env {
 const SESSION_TTL_SECONDS = 24 * 60 * 60;
 const MAX_BOOTSTRAP_BODY_BYTES = 16 * 1024;
 const MAX_PLAYER_STATE_BODY_BYTES = 4 * 1024;
+const MAX_PLAYER_GAME_SNAPSHOT_BODY_BYTES = 512 * 1024;
 const SESSION_COOKIE = '__Host-dragon_session';
 
 function json(body: unknown, status = 200, extraHeaders: HeadersInit = {}): Response {
@@ -78,6 +80,24 @@ async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<
 
 function requireDatabase(env: Env): D1Database | null {
   return env.DB ?? null;
+}
+
+function isGameStateSnapshotCandidate(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const state = value as Record<string, unknown>;
+  const nonNegative = (entry: unknown) => typeof entry === 'number' && Number.isFinite(entry) && entry >= 0;
+  return state.schemaVersion === 3 && typeof state.username === 'string' &&
+    nonNegative(state.corn) && nonNegative(state.stars) && nonNegative(state.AMF) &&
+    Array.isArray(state.ducks) && Array.isArray(state.grid) && state.grid.length === 30 &&
+    Array.isArray(state.eggQueue) && Array.isArray(state.dailyTasks) &&
+    Array.isArray(state.godOrders) && Array.isArray(state.godCards) &&
+    Array.isArray(state.claimedAchievements) && state.stats !== null && typeof state.stats === 'object' &&
+    state.pack !== null && typeof state.pack === 'object';
+}
+
+async function snapshotPayloadHash(snapshotJson: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(snapshotJson));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 async function handleApi(request: Request, env: Env): Promise<Response> {
@@ -176,6 +196,95 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     }
     if (!coreState) return json({ ok: false, error: 'state_unavailable' }, 409);
     return json({ ok: true, coreState });
+  }
+
+  // Development-only convenience persistence. Client snapshots are explicitly untrusted
+  // and must never be used to authorize economy, ownership, rewards, or restoration readiness.
+  if (pathname === '/api/player/dev-game-snapshot') {
+    if (env.APP_ENV !== 'dev') return json({ ok: false, error: 'not_found' }, 404);
+    if (request.method !== 'GET' && request.method !== 'PUT') {
+      return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET, PUT' });
+    }
+    if (request.method === 'PUT' && !hasSameOrigin(request)) {
+      return json({ ok: false, error: 'origin_rejected' }, 403);
+    }
+    if (!env.DB) return json({ ok: false, error: 'service_unavailable' }, 503);
+    const token = sessionCookieToken(request);
+    if (!token) return json({ ok: false, error: 'unauthorized' }, 401);
+    const player = await findAuthenticatedPlayer(env.DB, token);
+    if (!player) return json({ ok: false, error: 'unauthorized' }, 401);
+
+    if (request.method === 'GET') {
+      try {
+        const stored = await readPlayerGameSnapshot(env.DB, player.id);
+        return json({
+          ok: true,
+          trust: 'untrusted-client-snapshot',
+          snapshotSchemaVersion: 1,
+          snapshotVersion: stored?.snapshotVersion ?? 0,
+          snapshot: stored?.snapshot ?? null,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message === 'PLAYER_GAME_SNAPSHOT_CORRUPT') {
+          return json({ ok: false, error: 'snapshot_corrupt' }, 500);
+        }
+        throw error;
+      }
+    }
+
+    const contentLength = Number(request.headers.get('content-length') ?? 0);
+    if (contentLength > MAX_PLAYER_GAME_SNAPSHOT_BODY_BYTES) {
+      return json({ ok: false, error: 'request_too_large' }, 413);
+    }
+    let body: unknown;
+    try {
+      const rawBody = await readBodyWithinLimit(request, MAX_PLAYER_GAME_SNAPSHOT_BODY_BYTES);
+      if (rawBody === null) return json({ ok: false, error: 'request_too_large' }, 413);
+      body = JSON.parse(rawBody) as unknown;
+    } catch {
+      return json({ ok: false, error: 'invalid_json' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+    const input = body as Record<string, unknown>;
+    const allowed = new Set(['operationId', 'expectedSnapshotVersion', 'snapshot']);
+    if (Object.keys(input).some((key) => !allowed.has(key)) ||
+        typeof input.operationId !== 'string' || input.operationId.length < 16 || input.operationId.length > 128 ||
+        !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
+        !Number.isSafeInteger(input.expectedSnapshotVersion) || Number(input.expectedSnapshotVersion) < 0 ||
+        !isGameStateSnapshotCandidate(input.snapshot)) {
+      return json({ ok: false, error: 'invalid_snapshot' }, 422);
+    }
+    const snapshotJson = JSON.stringify(input.snapshot);
+    if (new TextEncoder().encode(snapshotJson).byteLength > MAX_PLAYER_GAME_SNAPSHOT_BODY_BYTES) {
+      return json({ ok: false, error: 'request_too_large' }, 413);
+    }
+    const payloadHash = await snapshotPayloadHash(snapshotJson);
+    const result = await savePlayerGameSnapshot(env.DB, {
+      playerId: player.id,
+      operationId: input.operationId,
+      expectedSnapshotVersion: Number(input.expectedSnapshotVersion),
+      snapshotJson,
+      payloadHash,
+    });
+    if (result.kind === 'operation_id_reused') {
+      return json({ ok: false, error: 'operation_id_reused' }, 409);
+    }
+    if (result.kind === 'conflict') {
+      return json({
+        ok: false,
+        error: 'snapshot_conflict',
+        snapshotVersion: result.snapshotVersion,
+        trust: 'untrusted-client-snapshot',
+      }, 409);
+    }
+    return json({
+      ok: true,
+      snapshotVersion: result.snapshotVersion,
+      replayed: result.kind === 'replayed',
+      trust: 'untrusted-client-snapshot',
+    });
   }
 
   if (pathname === '/api/player/intents/feed-dragon') {

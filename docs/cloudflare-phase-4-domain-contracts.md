@@ -202,3 +202,12 @@
 تظل مراجعة 2026-12-18 أعلاه وصفًا صحيحًا للحالة في تاريخها؛ يُستثنى منها الآن نطاق محلي محدد فقط. helper `moveOrMergePlayerEggCell()` يقبل زوجًا متساويًا له `next` ويكتب اللوحة و`player_merge_progress` مع CAS مستقل للنسختين وreceipt واحدة ذرية. وفق reducer، يزيد `total_merges` و`total_eggs_hatched` مرة واحدة، وتضاف القلوب المحددة للناتج. العملية لا تتطلب ولا تخصم شحنة، ولا تكتب CORN/ledger أو Battle Pass أو daily tasks أو coop أو Fortune أو modifiers. تم تحديث صفوف `0013` أعلاه لتمييز امتلاك تقدم الدمج/القلوب لهذا الأثر فقط، لا لجميع مصادر القلوب والمهام.
 
 على SQLite المحلي اجتازت اختبارات `npm run test:d1` ‏63/63 والمجموعة الكاملة `npm test` ‏185/185، إضافة إلى lint/build و`git diff --check`. تشمل الأدلة قراءة ما بعد الكتابة، replay/operationId reuse، same-version race وstale CAS، وfault-injected rollback بعد كتابة progress. `egg_love` بلا `next` ما زال يُرفض بلا كتابة. لم تُطبق أي migration على D1 الحية، ولم يحدث نشر أو health check أو bootstrap. هذه بوابة محلية صغيرة وليست اكتمالًا لآثار merge أو restoration/جاهزية لعب.
+
+
+## استثناء تجريبي مؤرخ — snapshot كامل غير موثوق على dev فقط (2026-12-22)
+
+بقرار المستخدم المؤرخ 2026-12-22، يسمح مسار تجريبي مستقل بحفظ واستعادة snapshot كامل لـ`GameState` مصدره العميل، مع قبول صريح أن محتواه غير موثوق، ويقتصر على `APP_ENV=dev` وD1 التطوير. يقتصر هذا الاستثناء على تجربة الاستمرارية وإعادة فتح اللعبة؛ ولا يعدل تعريف المصدر canonical أعلاه للاقتصاد والملكية والمكافآت، ولا يسمح باستخدام snapshot لإثباتها أو لاتخاذ قرار تفويض خادمي، ولا يمتد إلى Production.
+
+التنفيذ المقصود في الفرع المصرح يستخدم `dev_player_game_snapshots` بإصدار schema ثابت، `snapshot_version` للمقارنة والتبديل CAS، ومعرّف عملية وبصمة للـreplay، ويستخرج `player_id` من جلسة Worker لا من جسم الطلب. المسار `GET/PUT /api/player/dev-game-snapshot` مشروط بـ`APP_ENV=dev`؛ الكتابة same-origin وحجمها محدود بـ512 KiB. حالة React تعرض بوضوح أن الاستعادة من snapshot غير موثوق. هذه الضوابط تقلل أخطاء البيئة والتكرار ولا تجعل حمولة العميل موثوقة أو مقاومة للتلاعب.
+
+الاختبارات الحالية محلية على SQLite، بما فيها اختبار Worker مصادق اصطناعيًا داخل الاختبار يثبت PUT ثم GET ورفض Origin غريب وحالات CAS/replay؛ لا تثبت نشر migration على Cloudflare أو Telegram WebView حيًا. لا bootstrap ولا كتابة إلى D1 الحية ضمن هذه الدفعة. يلزم تفويض اختبار محدد وخطة أثر قبل أي اختبار مصادق/كتابة حيّة، كما تظل استعادة GameState canonical من D1، intents المكتملة، ربط React بالمصادر الموثوقة، round-trip والتزامن والتكرار، وتجربة Telegram WebView بوابات مفتوحة. لا تتغير المرحلة 4 من مفتوحة ولا `restoration: partial`، ولا يعلن اللعب الحقيقي جاهزًا.

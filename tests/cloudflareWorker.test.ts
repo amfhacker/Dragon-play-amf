@@ -43,6 +43,18 @@ test('unknown API routes return JSON 404 and never fall through to the SPA', asy
   assert.deepEqual(forwarded, []);
 });
 
+test('development snapshot endpoint is not exposed outside the dev environment', async () => {
+  for (const environment of ['test', 'production', 'local']) {
+    const { env } = envForTests(environment, true);
+    const response = await worker.fetch(
+      new Request('https://example.test/api/player/dev-game-snapshot'),
+      env,
+    );
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { ok: false, error: 'not_found' });
+  }
+});
+
 test('health check rejects methods other than GET', async () => {
   const { env } = envForTests();
   const response = await worker.fetch(

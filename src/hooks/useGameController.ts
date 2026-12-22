@@ -73,18 +73,13 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
-import { readReadyPlayerCoreState } from '../services/workerPlayerCoreState';
-import { restoreReadyWorkerGameState } from '../services/workerGameStateAdapter';
+import { readWorkerGameSnapshot, saveWorkerGameSnapshot } from '../services/workerGameSnapshot';
 import {
   readWorkerPlayerPreferences,
   saveWorkerPlayerPreferences,
   type WorkerPlayerPreferencesPatch,
 } from '../services/workerPlayerPreferences';
 import type { SocialSnapshot } from '../services/socialPersistenceService';
-import {
-  type RelationalStateLoadResult,
-  type RelationalStateSaveResult,
-} from '../services/relationalPlayerStateService';
 import {
   cancelScheduledNotification,
   flushDueScheduledNotifications,
@@ -205,15 +200,11 @@ function playReceiptHaptic(haptic?: HapticKind) {
 
 export function useGameController() {
   const [initialLoaded] = useState(() => loadSavedState());
-  const [playerSaveService] = useState(() =>
-    ({
-      load: async (_playerId: string | null): Promise<RelationalStateLoadResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
-      save: async (_playerId: string | null, _state: GameState, _version: number | null): Promise<RelationalStateSaveResult> => ({ kind: 'unavailable', reason: 'NO_CLIENT' }),
-    }),
-  );
   const [screen, setScreen] = useState<AppScreen>('TITLE');
   const [cloudStateReadiness, setCloudStateReadiness] = useState<
-    'idle' | 'checking-session' | 'checking-d1' | 'd1-partial' | 'd1-ready-unmapped' | 'd1-restored-read-only' | 'unauthenticated' | 'unavailable'
+    'idle' | 'checking-session' | 'checking-d1' | 'd1-partial' | 'd1-ready-unmapped' |
+    'd1-restored-read-only' | 'd1-snapshot-restored-untrusted' | 'd1-snapshot-empty-untrusted' |
+    'd1-snapshot-conflict' | 'd1-snapshot-save-failed' | 'unauthenticated' | 'unavailable'
   >('idle');
   const [activeTab, setActiveTab] = useState<MainTab>('DUCKS');
   const [godsInitialSubTab, setGodsInitialSubTab] = useState<GodsSubTab>('GODS');
@@ -350,6 +341,8 @@ export function useGameController() {
   const cloudPlayerIdRef = useRef<string | null>(null);
   const cloudStateVersionRef = useRef<number | null>(null);
   const cloudSaveReadyRef = useRef(false);
+  const snapshotSaveInFlightRef = useRef(false);
+  const skipNextSnapshotSaveRef = useRef(false);
   const workerPreferencesReadyRef = useRef(false);
   const workerPreferencesVersionRef = useRef<number | null>(null);
   const pendingWorkerPreferencesRef = useRef<WorkerPlayerPreferencesPatch[]>([]);
@@ -818,28 +811,60 @@ export function useGameController() {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    if (snapshotSaveInFlightRef.current) return;
     try {
-      const snapshot = writeCompactedSave(stateToSave ?? latestStateRef.current);
-      if (cloudSaveReadyRef.current && cloudPlayerIdRef.current) {
-        void playerSaveService
-          .save(cloudPlayerIdRef.current, snapshot, cloudStateVersionRef.current)
-          .then((result) => {
-            if (result.kind === 'saved') {
-              cloudStateVersionRef.current = result.stateVersion;
-              dirtySaveRef.current = false;
-              setHasSave(true);
-            } else if (result.kind === 'conflict') {
-              cloudSaveReadyRef.current = false;
+      if (!cloudSaveReadyRef.current || !cloudPlayerIdRef.current || cloudStateVersionRef.current === null) return;
+      const sourceState = stateToSave ?? latestStateRef.current;
+      const snapshot = writeCompactedSave(sourceState);
+      snapshotSaveInFlightRef.current = true;
+      void saveWorkerGameSnapshot(snapshot, cloudStateVersionRef.current)
+        .then((result) => {
+          if (result.kind === 'saved') {
+            cloudStateVersionRef.current = result.snapshotVersion;
+            setHasSave(true);
+            dirtySaveRef.current = latestStateRef.current !== sourceState;
+            if (dirtySaveRef.current) {
+              saveTimerRef.current = setTimeout(() => {
+                saveTimerRef.current = null;
+                flushSaveNow(latestStateRef.current);
+              }, 0);
             }
-          })
-          .catch(() => {
-            // Keep the current state in memory until the cloud is available again.
-          });
-      }
+          } else if (result.kind === 'conflict') {
+            cloudSaveReadyRef.current = false;
+            setCloudStateReadiness('d1-snapshot-conflict');
+          } else if (result.kind === 'unauthenticated') {
+            cloudSaveReadyRef.current = false;
+            setCloudStateReadiness('unauthenticated');
+          } else {
+            setCloudStateReadiness('d1-snapshot-save-failed');
+            dirtySaveRef.current = true;
+            saveTimerRef.current = setTimeout(() => {
+              saveTimerRef.current = null;
+              if (dirtySaveRef.current) flushSaveNow(latestStateRef.current);
+            }, 2000);
+          }
+        })
+        .catch(() => {
+          setCloudStateReadiness('d1-snapshot-save-failed');
+          dirtySaveRef.current = true;
+          saveTimerRef.current = setTimeout(() => {
+            saveTimerRef.current = null;
+            if (dirtySaveRef.current) flushSaveNow(latestStateRef.current);
+          }, 2000);
+        })
+        .finally(() => {
+          snapshotSaveInFlightRef.current = false;
+          if (dirtySaveRef.current && !saveTimerRef.current && cloudSaveReadyRef.current) {
+            saveTimerRef.current = setTimeout(() => {
+              saveTimerRef.current = null;
+              flushSaveNow(latestStateRef.current);
+            }, 0);
+          }
+        });
     } catch {
       // Keep the current state in memory if compaction fails.
     }
-  }, [playerSaveService]);
+  }, []);
 
   // Telegram data is display-only here; only the Worker validates identity.
   useEffect(() => {
@@ -862,8 +887,7 @@ export function useGameController() {
 
   useEffect(() => {
     let cancelled = false;
-    // Read the authenticated Worker DTO as a capability check only. Partial data
-    // is never merged into GameState, and this does not enable cloud saves/intents.
+    // The dev-only snapshot is explicitly untrusted and never upgrades restoration readiness.
     setCloudStateReadiness('checking-session');
     void (async () => {
       const session = await bootstrapTelegramSession();
@@ -885,37 +909,49 @@ export function useGameController() {
         }
       }
       setCloudStateReadiness('checking-d1');
-      const readResult = await readReadyPlayerCoreState();
+      const readResult = await readWorkerGameSnapshot();
       if (cancelled) return;
-      const result = restoreReadyWorkerGameState(readResult);
-      if (result.kind === 'partial') setCloudStateReadiness('d1-partial');
-      else if (result.kind === 'ready') {
-        commitState(result.state);
+      if (readResult.kind === 'loaded') {
+        cloudPlayerIdRef.current = session.playerId;
+        cloudStateVersionRef.current = readResult.snapshotVersion;
+        cloudSaveReadyRef.current = true;
+        skipNextSnapshotSaveRef.current = true;
+        commitState(readResult.state);
         setHasSave(true);
-        setExtraChestReadyAt(result.state.stats.extraChestReadyAt ?? 0);
+        setExtraChestReadyAt(readResult.state.stats.extraChestReadyAt ?? 0);
         prevReadyTaskIdsRef.current = new Set(
-          result.state.dailyTasks.filter((task) => !task.claimed && task.progress >= task.target).map((task) => task.id),
+          readResult.state.dailyTasks.filter((task) => !task.claimed && task.progress >= task.target).map((task) => task.id),
         );
         prevCostResetMapRef.current = new Map(
-          result.state.ducks
+          readResult.state.ducks
             .filter((dragon) => Boolean(dragon.costResetEndsAt && dragon.costResetEndsAt > Date.now()))
             .map((dragon) => [dragon.id, dragon.costResetEndsAt as number]),
         );
         prevBreedingMapRef.current = new Map(
-          result.state.ducks
+          readResult.state.ducks
             .filter((dragon) => Boolean(dragon.breedingEndsAt && dragon.breedingEndsAt > Date.now()))
             .map((dragon) => [dragon.id, dragon.breedingEndsAt as number]),
         );
-        prevEventIndexRef.current = result.state.weekendEventIndex ?? 0;
-        setCloudStateReadiness('d1-restored-read-only');
-      } else if (result.kind === 'unauthenticated') setCloudStateReadiness('unauthenticated');
-      else if (result.kind === 'invalid') setCloudStateReadiness('d1-ready-unmapped');
-      else setCloudStateReadiness('unavailable');
+        prevEventIndexRef.current = readResult.state.weekendEventIndex ?? 0;
+        setCloudStateReadiness('d1-snapshot-restored-untrusted');
+      } else if (readResult.kind === 'empty') {
+        cloudPlayerIdRef.current = session.playerId;
+        cloudStateVersionRef.current = 0;
+        cloudSaveReadyRef.current = true;
+        setCloudStateReadiness('d1-snapshot-empty-untrusted');
+        setTimeout(() => flushSaveNow(latestStateRef.current), 0);
+      } else if (readResult.kind === 'unauthenticated') {
+        cloudSaveReadyRef.current = false;
+        setCloudStateReadiness('unauthenticated');
+      } else {
+        cloudSaveReadyRef.current = false;
+        setCloudStateReadiness('unavailable');
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [commitState, flushSaveNow]);
 
   // Telegram Launch Target (e.g. ?tgWebAppStartParam=dragon_auctions / ducks / tasks / arena / swarm)
   useEffect(() => {
@@ -1212,6 +1248,11 @@ export function useGameController() {
   }, [state.hapticsEnabled]);
 
   useEffect(() => {
+    if (skipNextSnapshotSaveRef.current) {
+      skipNextSnapshotSaveRef.current = false;
+      dirtySaveRef.current = false;
+      return;
+    }
     dirtySaveRef.current = true;
     if (!saveTimerRef.current) {
       saveTimerRef.current = setTimeout(() => {

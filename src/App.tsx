@@ -187,7 +187,15 @@ export function App() {
     handleToggleDragonMotion,
   } = useGameController();
 
-  const cloudStateMessage = cloudStateReadiness === 'd1-partial'
+  const cloudStateMessage = cloudStateReadiness === 'd1-snapshot-restored-untrusted'
+    ? 'استُعيد تقدم تجريبي من D1. هذه نسخة يرسلها العميل وغير موثوقة؛ لا تستخدم لإثبات الأرصدة أو الملكية أو الجوائز ولا تعني جاهزية اللعب الحقيقي.'
+    : cloudStateReadiness === 'd1-snapshot-empty-untrusted'
+      ? 'لا توجد نسخة تجريبية محفوظة بعد؛ سيُحفظ تقدم هذه الجلسة في D1 كـsnapshot غير موثوق.'
+      : cloudStateReadiness === 'd1-snapshot-conflict'
+        ? 'تعارضت نسخة الحفظ مع جهاز آخر؛ أوقفنا الكتابة لتجنب استبدال التقدم بصمت. أعد فتح اللعبة لتحميل أحدث نسخة.'
+        : cloudStateReadiness === 'd1-snapshot-save-failed'
+          ? 'تعذر حفظ النسخة التجريبية إلى D1؛ قد لا تُستعاد آخر تغييرات هذه الجلسة.'
+          : cloudStateReadiness === 'd1-partial'
     ? 'حالة D1 غير مكتملة؛ هذه الواجهة للمعاينة فقط ولا تمثل حفظًا مستعادًا.'
     : cloudStateReadiness === 'd1-ready-unmapped'
       ? 'قُرئت حالة D1، لكن تحويلها إلى حالة اللعبة لم يكتمل؛ المعاينة فقط.'

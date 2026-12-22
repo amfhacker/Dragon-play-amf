@@ -7,6 +7,7 @@ import { createPlayerWithWallet, findPlayerByTelegramId, findPlayerWallet, upser
 import { findPlayerSection, savePlayerSection } from '../workers/api/db/playerSections.ts';
 import { isCanonicalEggsSection, isCanonicalPlayerSection } from '../workers/api/db/playerSectionSchemas.ts';
 import { createInitialGameState, createInitialGrid } from '../src/data/gameData.ts';
+import type { GameState } from '../src/types/game.ts';
 import { fillGridFromQueue } from '../src/engine/economyHelpers.ts';
 import {
   eggBoardReadResultToSection,
@@ -18,6 +19,9 @@ import { restoreReadyWorkerGameState } from '../src/services/workerGameStateAdap
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 import { readPlayerCoreState } from '../workers/api/db/playerCoreState.ts';
 import { initializePlayerEggBoard, readPlayerEggBoard } from '../workers/api/db/playerEggBoard.ts';
+import { readPlayerGameSnapshot, savePlayerGameSnapshot } from '../workers/api/db/playerGameSnapshot.ts';
+import { issuePlayerSession } from '../workers/api/db/sessions.ts';
+import worker from '../workers/api/index.ts';
 import {
   autoMergePlayerEggItems,
   movePlayerEggCell,
@@ -53,8 +57,10 @@ const godCardStateMigration = existsSync(godCardStateMigrationPath)
 const mergeInventoryMigration = readFileSync(join(root, 'migrations/d1/0012_egg_merge_canonical_owners.sql'), 'utf8');
 const mergeProgressMigration = readFileSync(join(root, 'migrations/d1/0013_player_merge_progress.sql'), 'utf8');
 const battlePassProgressMigration = readFileSync(join(root, 'migrations/d1/0014_player_battle_pass_progress.sql'), 'utf8');
+const devPlayerGameSnapshotMigration = readFileSync(join(root, 'migrations/d1/0015_dev_player_game_snapshots.sql'), 'utf8');
 const migration = [migrationsBeforeAggregateVersions, aggregateVersionMigration, playerSettingsVersionMigration,
-  godCardStateMigration, mergeInventoryMigration, mergeProgressMigration, battlePassProgressMigration].join('\n');
+  godCardStateMigration, mergeInventoryMigration, mergeProgressMigration, battlePassProgressMigration,
+  devPlayerGameSnapshotMigration].join('\n');
 const seed = readFileSync(join(root, 'seeds/dev/0001_synthetic.sql'), 'utf8');
 
 function createDb(): DatabaseSync {
@@ -1901,5 +1907,96 @@ test('egg auto-merge rolls back board, wallet, sections, ledger, receipt, and wa
   assert.equal(count(db, 'wallet_ledger'), 0);
   assert.equal(count(db, 'operation_receipts'), 0);
   assert.equal(db.prepare('SELECT state_version FROM player_state_meta WHERE player_id = ?').get('player-1'), undefined);
+  db.close();
+});
+
+
+test('development game snapshot round-trips full JSON with CAS, idempotent replay, and operation-id protection', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const firstSnapshot = JSON.stringify({ schemaVersion: 3, corn: 730, stars: 18, ducks: [{ id: 'dragon-a' }] });
+  const first = await savePlayerGameSnapshot(d1, {
+    playerId: 'player-1', operationId: 'dev-snapshot-write-first-001', expectedSnapshotVersion: 0,
+    snapshotJson: firstSnapshot, payloadHash: 'a'.repeat(64),
+  });
+  assert.deepEqual(first, { kind: 'saved', snapshotVersion: 1 });
+  assert.deepEqual(await readPlayerGameSnapshot(d1, 'player-1'), {
+    snapshotVersion: 1,
+    gameSchemaVersion: 3,
+    snapshot: JSON.parse(firstSnapshot),
+  });
+  assert.deepEqual(await savePlayerGameSnapshot(d1, {
+    playerId: 'player-1', operationId: 'dev-snapshot-write-first-001', expectedSnapshotVersion: 0,
+    snapshotJson: firstSnapshot, payloadHash: 'a'.repeat(64),
+  }), { kind: 'replayed', snapshotVersion: 1 });
+  assert.deepEqual(await savePlayerGameSnapshot(d1, {
+    playerId: 'player-1', operationId: 'dev-snapshot-write-first-001', expectedSnapshotVersion: 0,
+    snapshotJson: JSON.stringify({ schemaVersion: 3, corn: 999999 }), payloadHash: 'b'.repeat(64),
+  }), { kind: 'operation_id_reused' });
+
+  const secondSnapshot = JSON.stringify({ schemaVersion: 3, corn: 735, stars: 18, ducks: [{ id: 'dragon-a' }] });
+  assert.deepEqual(await savePlayerGameSnapshot(d1, {
+    playerId: 'player-1', operationId: 'dev-snapshot-write-second-002', expectedSnapshotVersion: 1,
+    snapshotJson: secondSnapshot, payloadHash: 'c'.repeat(64),
+  }), { kind: 'saved', snapshotVersion: 2 });
+  assert.deepEqual(await savePlayerGameSnapshot(d1, {
+    playerId: 'player-1', operationId: 'dev-snapshot-write-stale-003', expectedSnapshotVersion: 1,
+    snapshotJson: firstSnapshot, payloadHash: 'a'.repeat(64),
+  }), { kind: 'conflict', snapshotVersion: 2 });
+  assert.deepEqual(await readPlayerGameSnapshot(d1, 'player-1'), {
+    snapshotVersion: 2,
+    gameSchemaVersion: 3,
+    snapshot: JSON.parse(secondSnapshot),
+  });
+  db.close();
+});
+
+test('dev Worker snapshot endpoint authenticates and round-trips full GameState using local SQLite', async () => {
+  const db = createDb();
+  addPlayer(db);
+  const d1 = createD1Adapter(db);
+  const session = await issuePlayerSession(d1, 'player-1');
+  const env = {
+    APP_ENV: 'dev',
+    DB: d1,
+    ASSETS: { async fetch() { return new Response('asset'); } },
+  };
+  const cookie = `__Host-dragon_session=${session.token}`;
+  const url = 'https://example.test/api/player/dev-game-snapshot';
+
+  const unauthenticated = await worker.fetch(new Request(url), { ...env, DB: d1 });
+  assert.equal(unauthenticated.status, 401);
+
+  const before = createInitialGameState();
+  const snapshot = { ...before, corn: 731, username: 'SQLite round-trip', wallet: { connected: false, address: '' } };
+  const write = await worker.fetch(new Request(url, {
+    method: 'PUT',
+    headers: {
+      cookie,
+      origin: 'https://example.test',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ operationId: 'dev-route-round-trip-op-001', expectedSnapshotVersion: 0, snapshot }),
+  }), env);
+  assert.equal(write.status, 200);
+  assert.equal((await write.json() as { snapshotVersion: number }).snapshotVersion, 1);
+
+  const read = await worker.fetch(new Request(url, { headers: { cookie } }), env);
+  assert.equal(read.status, 200);
+  const body = await read.json() as { trust: string; snapshotVersion: number; snapshot: GameState };
+  assert.equal(body.trust, 'untrusted-client-snapshot');
+  assert.equal(body.snapshotVersion, 1);
+  assert.equal(body.snapshot.corn, 731);
+  assert.equal(body.snapshot.username, 'SQLite round-trip');
+  assert.deepEqual(body.snapshot.grid, snapshot.grid);
+
+  const rejectedOrigin = await worker.fetch(new Request(url, {
+    method: 'PUT',
+    headers: { cookie, origin: 'https://attacker.test', 'content-type': 'application/json' },
+    body: JSON.stringify({ operationId: 'dev-route-round-trip-op-002', expectedSnapshotVersion: 1, snapshot }),
+  }), env);
+  assert.equal(rejectedOrigin.status, 403);
+  assert.equal((await readPlayerGameSnapshot(d1, 'player-1'))?.snapshotVersion, 1);
   db.close();
 });

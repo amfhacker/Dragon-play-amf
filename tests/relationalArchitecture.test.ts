@@ -17,12 +17,13 @@ test('legacy wallets table has an explicit removal migration', () => {
   assert.match(migration, /drop\s+table\s+if\s+exists\s+public\.wallets/i);
 });
 
-test('the game controller delegates a save to one cloud persistence service', () => {
+test('the game controller delegates a save to the development D1 snapshot service', () => {
   const source = read('src/hooks/useGameController.ts');
   assert.doesNotMatch(source, /getRelationalGameService/);
   assert.doesNotMatch(source, /relationalGameService\.saveCore/);
   assert.doesNotMatch(source, /relationalGameService\.saveMissions/);
-  assert.match(source, /playerSaveService[\s\S]*?\.save/);
+  assert.match(source, /saveWorkerGameSnapshot\(snapshot, cloudStateVersionRef\.current\)/);
+  assert.match(source, /readWorkerGameSnapshot\(\)/);
 });
 
 test('health metadata does not advertise removed local persistence', () => {
