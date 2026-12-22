@@ -73,7 +73,9 @@ import {
   triggerTelegramHaptic,
 } from '../utils/telegram';
 import { bootstrapTelegramSession } from '../services/telegramSession';
-import { readWorkerGameSnapshot, saveWorkerGameSnapshot } from '../services/workerGameSnapshot';
+import { saveWorkerGameSnapshot } from '../services/workerGameSnapshot';
+import { readReadyPlayerCoreState } from '../services/workerPlayerCoreState';
+import { restoreReadyWorkerGameState } from '../services/workerGameStateAdapter';
 import {
   readWorkerPlayerPreferences,
   saveWorkerPlayerPreferences,
@@ -342,7 +344,6 @@ export function useGameController() {
   const cloudStateVersionRef = useRef<number | null>(null);
   const cloudSaveReadyRef = useRef(false);
   const snapshotSaveInFlightRef = useRef(false);
-  const skipNextSnapshotSaveRef = useRef(false);
   const workerPreferencesReadyRef = useRef(false);
   const workerPreferencesVersionRef = useRef<number | null>(null);
   const pendingWorkerPreferencesRef = useRef<WorkerPlayerPreferencesPatch[]>([]);
@@ -909,44 +910,61 @@ export function useGameController() {
         }
       }
       setCloudStateReadiness('checking-d1');
-      const readResult = await readWorkerGameSnapshot();
+      const coreStateResult = await readReadyPlayerCoreState();
       if (cancelled) return;
-      if (readResult.kind === 'loaded') {
-        cloudPlayerIdRef.current = session.playerId;
-        cloudStateVersionRef.current = readResult.snapshotVersion;
-        cloudSaveReadyRef.current = true;
-        skipNextSnapshotSaveRef.current = true;
-        commitState(readResult.state);
+      if (coreStateResult.kind === 'unauthenticated') {
+        setCloudStateReadiness('unauthenticated');
+        return;
+      }
+      if (coreStateResult.kind === 'partial') {
+        cloudSaveReadyRef.current = false;
+        setCloudStateReadiness('d1-partial');
+        return;
+      }
+      if (coreStateResult.kind === 'unavailable') {
+        cloudSaveReadyRef.current = false;
+        setCloudStateReadiness('unavailable');
+        return;
+      }
+
+      const restoreResult = restoreReadyWorkerGameState(coreStateResult);
+      if (restoreResult.kind === 'partial') {
+        cloudSaveReadyRef.current = false;
+        setCloudStateReadiness('d1-ready-unmapped');
+        return;
+      }
+      if (restoreResult.kind === 'invalid') {
+        cloudSaveReadyRef.current = false;
+        setCloudStateReadiness('unavailable');
+        return;
+      }
+      if (restoreResult.kind === 'ready') {
+        cloudSaveReadyRef.current = false;
+        commitState(restoreResult.state);
         setHasSave(true);
-        setExtraChestReadyAt(readResult.state.stats.extraChestReadyAt ?? 0);
+        setExtraChestReadyAt(restoreResult.state.stats.extraChestReadyAt ?? 0);
         prevReadyTaskIdsRef.current = new Set(
-          readResult.state.dailyTasks.filter((task) => !task.claimed && task.progress >= task.target).map((task) => task.id),
+          restoreResult.state.dailyTasks.filter((task) => !task.claimed && task.progress >= task.target).map((task) => task.id),
         );
         prevCostResetMapRef.current = new Map(
-          readResult.state.ducks
+          restoreResult.state.ducks
             .filter((dragon) => Boolean(dragon.costResetEndsAt && dragon.costResetEndsAt > Date.now()))
             .map((dragon) => [dragon.id, dragon.costResetEndsAt as number]),
         );
         prevBreedingMapRef.current = new Map(
-          readResult.state.ducks
+          restoreResult.state.ducks
             .filter((dragon) => Boolean(dragon.breedingEndsAt && dragon.breedingEndsAt > Date.now()))
             .map((dragon) => [dragon.id, dragon.breedingEndsAt as number]),
         );
-        prevEventIndexRef.current = readResult.state.weekendEventIndex ?? 0;
-        setCloudStateReadiness('d1-snapshot-restored-untrusted');
-      } else if (readResult.kind === 'empty') {
-        cloudPlayerIdRef.current = session.playerId;
-        cloudStateVersionRef.current = 0;
-        cloudSaveReadyRef.current = true;
-        setCloudStateReadiness('d1-snapshot-empty-untrusted');
-        setTimeout(() => flushSaveNow(latestStateRef.current), 0);
-      } else if (readResult.kind === 'unauthenticated') {
-        cloudSaveReadyRef.current = false;
-        setCloudStateReadiness('unauthenticated');
-      } else {
-        cloudSaveReadyRef.current = false;
-        setCloudStateReadiness('unavailable');
+        prevEventIndexRef.current = restoreResult.state.weekendEventIndex ?? 0;
+        setCloudStateReadiness('d1-restored-read-only');
+        return;
       }
+
+      // No hydration fallback to client-authored snapshots; incomplete canonical D1 stays explicit.
+      cloudSaveReadyRef.current = false;
+      setCloudStateReadiness('d1-partial');
+      return;
     })();
     return () => {
       cancelled = true;
@@ -1248,11 +1266,6 @@ export function useGameController() {
   }, [state.hapticsEnabled]);
 
   useEffect(() => {
-    if (skipNextSnapshotSaveRef.current) {
-      skipNextSnapshotSaveRef.current = false;
-      dirtySaveRef.current = false;
-      return;
-    }
     dirtySaveRef.current = true;
     if (!saveTimerRef.current) {
       saveTimerRef.current = setTimeout(() => {
