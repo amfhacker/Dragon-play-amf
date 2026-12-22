@@ -82,9 +82,28 @@ export interface PlayerCoreStateSnapshot {
   };
 }
 
+export interface EggBoardReadSnapshot {
+  schemaVersion: number;
+  boardVersion: number;
+  updatedAt: number;
+  grid: Array<{ index: number; item: string | null; locked: boolean }>;
+  eggQueue: string[];
+  breedingEggs: number;
+  luckyBreedingEggs: Array<{
+    id: string;
+    parentRarity: string;
+    parentName: string;
+    earnedAt: number;
+  }>;
+}
+
+export type EggBoardReadResult =
+  | { status: 'ready'; snapshot: EggBoardReadSnapshot; reasons: [] }
+  | { status: 'partial'; snapshot: null; reasons: string[] };
+
 export type PlayerCoreStateReadResult =
   | { kind: 'ready'; snapshot: PlayerCoreStateSnapshot }
-  | { kind: 'partial'; missingDomains: string[] }
+  | { kind: 'partial'; missingDomains: string[]; eggBoard?: EggBoardReadResult }
   | { kind: 'unauthenticated' }
   | { kind: 'unavailable'; reason: 'http' | 'network' | 'invalid-response' | 'unsupported-schema' };
 
@@ -108,6 +127,74 @@ function isObjectArray(value: unknown): value is Array<Record<string, unknown>> 
 
 function isCollectionKind(value: unknown): value is 'ROSTER' | 'CUSTOMIZED_VAULT' | 'UNCLASSIFIED' {
   return value === 'ROSTER' || value === 'CUSTOMIZED_VAULT' || value === 'UNCLASSIFIED';
+}
+
+const EGG_ITEM_TYPES = new Set([
+  'egg_1', 'egg_2', 'egg_3', 'egg_4', 'egg_5', 'egg_6', 'egg_7', 'egg_8', 'egg_9', 'egg_10',
+  'egg_love', 'grapes', 'chalice', 'cornucopia', 'feast', 'chest',
+]);
+const EGG_PARENT_RARITIES = new Set(['COMMON', 'UNCOMMON', 'RARE', 'EPIC', 'LEGENDARY']);
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+function parseEggBoardReadResult(value: unknown): EggBoardReadResult | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['status', 'snapshot', 'reasons']) || !isStringArray(value.reasons)) return null;
+  if (value.status === 'partial') {
+    if (value.reasons.length === 0 || value.reasons.some((reason) => reason.length === 0 || reason.length > 80) ||
+        !(value.snapshot === null || isRecord(value.snapshot))) return null;
+    // A partial board snapshot can contain malformed or incomplete rows; never expose it to UI state.
+    return { status: 'partial', snapshot: null, reasons: [...value.reasons] };
+  }
+  if (value.status !== 'ready' || value.reasons.length !== 0 || !isRecord(value.snapshot)) return null;
+  const snapshot = value.snapshot;
+  if (!hasExactKeys(snapshot, [
+    'schemaVersion', 'boardVersion', 'updatedAt', 'grid', 'eggQueue', 'breedingEggs', 'luckyBreedingEggs',
+  ]) || snapshot.schemaVersion !== 1 || !isSafeInteger(snapshot.boardVersion, 1) ||
+      !isSafeInteger(snapshot.updatedAt) || !isSafeInteger(snapshot.breedingEggs) ||
+      !Array.isArray(snapshot.grid) || snapshot.grid.length !== 30 || !Array.isArray(snapshot.eggQueue) ||
+      snapshot.eggQueue.length > 1000 || !Array.isArray(snapshot.luckyBreedingEggs) ||
+      snapshot.luckyBreedingEggs.length > 1000) return null;
+
+  const grid: EggBoardReadSnapshot['grid'] = [];
+  for (let index = 0; index < snapshot.grid.length; index += 1) {
+    const cell = snapshot.grid[index];
+    if (!isRecord(cell) || !hasExactKeys(cell, ['index', 'item', 'locked']) || cell.index !== index ||
+        !(cell.item === null || typeof cell.item === 'string' && EGG_ITEM_TYPES.has(cell.item)) ||
+        typeof cell.locked !== 'boolean' || cell.locked && cell.item !== null) return null;
+    grid.push({ index, item: cell.item as string | null, locked: cell.locked });
+  }
+
+  const eggQueue: string[] = [];
+  for (const item of snapshot.eggQueue) {
+    if (typeof item !== 'string' || !EGG_ITEM_TYPES.has(item)) return null;
+    eggQueue.push(item);
+  }
+  const luckyBreedingEggs: EggBoardReadSnapshot['luckyBreedingEggs'] = [];
+  for (const egg of snapshot.luckyBreedingEggs) {
+    if (!isRecord(egg) || !hasExactKeys(egg, ['id', 'parentRarity', 'parentName', 'earnedAt']) ||
+        typeof egg.id !== 'string' || egg.id.length < 1 || egg.id.length > 120 ||
+        typeof egg.parentRarity !== 'string' || !EGG_PARENT_RARITIES.has(egg.parentRarity) ||
+        typeof egg.parentName !== 'string' || egg.parentName.length < 1 || egg.parentName.length > 100 ||
+        !isSafeInteger(egg.earnedAt)) return null;
+    luckyBreedingEggs.push({
+      id: egg.id, parentRarity: egg.parentRarity, parentName: egg.parentName, earnedAt: egg.earnedAt,
+    });
+  }
+  return {
+    status: 'ready',
+    reasons: [],
+    snapshot: {
+      schemaVersion: 1,
+      boardVersion: snapshot.boardVersion,
+      updatedAt: snapshot.updatedAt,
+      grid,
+      eggQueue,
+      breedingEggs: snapshot.breedingEggs,
+      luckyBreedingEggs,
+    },
+  };
 }
 
 function findMissingRestoreCoverage(value: Record<string, unknown>): string[] | null {
@@ -270,7 +357,10 @@ export async function readReadyPlayerCoreState(
   if (coreState.schemaVersion !== 2) return { kind: 'unavailable', reason: 'unsupported-schema' };
   if (isRecord(coreState.restoration) && coreState.restoration.status === 'partial' &&
       isStringArray(coreState.restoration.missingDomains)) {
-    return { kind: 'partial', missingDomains: coreState.restoration.missingDomains };
+    if (coreState.eggBoard === undefined) return { kind: 'partial', missingDomains: coreState.restoration.missingDomains };
+    const eggBoard = parseEggBoardReadResult(coreState.eggBoard);
+    if (!eggBoard) return { kind: 'unavailable', reason: 'invalid-response' };
+    return { kind: 'partial', missingDomains: coreState.restoration.missingDomains, eggBoard };
   }
 
   const snapshot = parseReadySnapshot(coreState);

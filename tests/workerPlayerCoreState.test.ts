@@ -27,6 +27,28 @@ function response(coreState: unknown, status = 200): Response {
   });
 }
 
+function readyEggBoard() {
+  return {
+    status: 'ready',
+    reasons: [],
+    snapshot: {
+      schemaVersion: 1,
+      boardVersion: 2,
+      updatedAt: 1700000000000,
+      grid: Array.from({ length: 30 }, (_, index) => ({
+        index,
+        item: index === 4 ? 'egg_2' : null,
+        locked: index === 0,
+      })),
+      eggQueue: ['egg_1', 'grapes'],
+      breedingEggs: 3,
+      luckyBreedingEggs: [{
+        id: 'lucky-1', parentRarity: 'RARE', parentName: 'Parent Dragon', earnedAt: 1700000000000,
+      }],
+    },
+  };
+}
+
 const COMPLETE_RESTORE_DOMAINS = [
   'player-profile', 'wallet', 'owned-dragons', 'inventory', 'display-preferences',
   'versioned-json-sections', 'complete-egg-board-and-breeding-storage',
@@ -110,6 +132,45 @@ test('core-state client fails closed on partial restoration and does not return 
   const result = await readReadyPlayerCoreState(async () => response(partial));
 
   assert.deepEqual(result, { kind: 'partial', missingDomains: ['eggs', 'market'] });
+});
+
+test('core-state client validates and exposes the canonical egg board separately from partial GameState', async () => {
+  const result = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: { status: 'partial', supportedDomains: ['player-egg-board-canonical-read'], missingDomains: ['react-game-state-round-trip-adapter'] },
+    eggBoard: readyEggBoard(),
+  })));
+
+  assert.equal(result.kind, 'partial');
+  if (result.kind === 'partial') {
+    assert.ok(result.missingDomains.includes('react-game-state-round-trip-adapter'));
+    assert.equal(result.eggBoard?.status, 'ready');
+    if (result.eggBoard?.status === 'ready') {
+      assert.equal(result.eggBoard.snapshot.grid.length, 30);
+      assert.equal(result.eggBoard.snapshot.grid.filter((cell) => !cell.locked).length, 29);
+      assert.deepEqual(result.eggBoard.snapshot.eggQueue, ['egg_1', 'grapes']);
+      assert.equal(result.eggBoard.snapshot.breedingEggs, 3);
+    }
+    assert.equal(Object.hasOwn(result, 'snapshot'), false);
+  }
+});
+
+test('core-state client strips incomplete egg snapshots and rejects malformed ready boards', async () => {
+  const partialBoard = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: { status: 'partial', supportedDomains: [], missingDomains: ['complete-egg-board-and-breeding-storage'] },
+    eggBoard: { status: 'partial', snapshot: { grid: [{ index: 0, item: 'egg_1', locked: false }] }, reasons: ['invalid-cell-grid'] },
+  })));
+  const malformedBoard = readyEggBoard();
+  malformedBoard.snapshot.grid.pop();
+  const invalidReadyBoard = await readReadyPlayerCoreState(async () => response(snapshot({
+    restoration: { status: 'partial', supportedDomains: [], missingDomains: ['complete-egg-board-and-breeding-storage'] },
+    eggBoard: malformedBoard,
+  })));
+
+  assert.equal(partialBoard.kind, 'partial');
+  if (partialBoard.kind === 'partial') {
+    assert.deepEqual(partialBoard.eggBoard, { status: 'partial', snapshot: null, reasons: ['invalid-cell-grid'] });
+  }
+  assert.deepEqual(invalidReadyBoard, { kind: 'unavailable', reason: 'invalid-response' });
 });
 
 test('core-state client marks missing dragon collection classification as partial', async () => {
