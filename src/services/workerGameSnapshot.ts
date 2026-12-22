@@ -1,5 +1,7 @@
 import type { GameState } from '../types/game.ts';
 import { normalizeCloudGameState } from '../engine/storage.ts';
+import { isCanonicalPlayerSection } from '../../workers/api/db/playerSectionSchemas.ts';
+import { splitGameState } from './relationalStateSections.ts';
 
 export type ReadWorkerGameSnapshotResult =
   | { kind: 'loaded'; snapshotVersion: number; state: GameState; trust: 'untrusted-client-snapshot' }
@@ -38,13 +40,16 @@ function parseGameState(value: unknown): GameState | null {
       !isRecord(value.pack) || !isRecord(value.tournament) || !isRecord(value.league) ||
       !isRecord(value.battlePass) || !isRecord(value.stats) || typeof value.muted !== 'boolean') return null;
   const normalized = normalizeCloudGameState(value as unknown as GameState);
-  return {
+  const state = {
     ...normalized,
     wallet: { connected: false, address: '' },
     lastSavedAt: typeof value.lastSavedAt === 'number' && Number.isFinite(value.lastSavedAt)
       ? value.lastSavedAt
       : 0,
   } as GameState;
+  const sections = splitGameState(state);
+  if (!Object.entries(sections).every(([section, data]) => isCanonicalPlayerSection(section, data))) return null;
+  return state;
 }
 
 async function readJson(response: Response): Promise<unknown | null> {
@@ -89,7 +94,9 @@ export async function saveWorkerGameSnapshot(
   operationId: string = globalThis.crypto?.randomUUID?.() ?? `snapshot-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   fetcher: FetchLike = fetch,
 ): Promise<SaveWorkerGameSnapshotResult> {
-  if (!safeVersion(expectedSnapshotVersion)) return { kind: 'unavailable', reason: 'invalid-response' };
+  if (!safeVersion(expectedSnapshotVersion) || !parseGameState(state)) {
+    return { kind: 'unavailable', reason: 'invalid-response' };
+  }
   try {
     const response = await fetcher('/api/player/dev-game-snapshot', {
       method: 'PUT',

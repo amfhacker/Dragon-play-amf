@@ -46,6 +46,25 @@ test('snapshot client distinguishes empty, unauthenticated, and malformed snapsh
   })), { kind: 'unavailable', reason: 'invalid-response' });
 });
 
+test('snapshot client rejects nested non-canonical GameState sections before React hydration', async () => {
+  const malformedSnapshots = [
+    { ...state, stats: { ...state.stats, totalFeeds: -1 } },
+    { ...state, grid: state.grid.map((cell, index) => index === 0 ? { ...cell, index: 1 } : cell) },
+    { ...state, unlockedSlots: 99 },
+  ];
+
+  for (const snapshot of malformedSnapshots) {
+    const result = await readWorkerGameSnapshot(async () => response({
+      ok: true,
+      trust: 'untrusted-client-snapshot',
+      snapshotSchemaVersion: 1,
+      snapshotVersion: 2,
+      snapshot,
+    }));
+    assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  }
+});
+
 test('snapshot client sends the full state and reports CAS save, conflict, and auth outcomes', async () => {
   let captured: Record<string, unknown> = {};
   const saved = await saveWorkerGameSnapshot(state, 4, 'dev-snapshot-operation-0001', async (_input, init) => {
@@ -64,4 +83,16 @@ test('snapshot client sends the full state and reports CAS save, conflict, and a
   assert.deepEqual(await saveWorkerGameSnapshot(state, 4, 'dev-snapshot-operation-0003', async () => response({}, 401)), {
     kind: 'unauthenticated',
   });
+});
+
+test('snapshot client refuses to send a non-canonical GameState to the Worker', async () => {
+  let requested = false;
+  const invalidState = { ...state, stats: { ...state.stats, totalFeeds: -1 } };
+  const result = await saveWorkerGameSnapshot(invalidState, 4, 'dev-snapshot-operation-0004', async () => {
+    requested = true;
+    return response({});
+  });
+
+  assert.deepEqual(result, { kind: 'unavailable', reason: 'invalid-response' });
+  assert.equal(requested, false);
 });
