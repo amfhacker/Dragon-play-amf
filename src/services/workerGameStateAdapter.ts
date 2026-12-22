@@ -2,6 +2,7 @@ import type { GameState, Duck, DragonSize, DuckGearId, DuckAuraId, DuckSkinId, R
 import type { PlayerCoreStateReadResult, PlayerCoreStateSnapshot } from './workerPlayerCoreState.ts';
 import { isCanonicalPlayerSection } from '../../workers/api/db/playerSectionSchemas.ts';
 import { collectGameInventoryQuantities } from './gameInventory.ts';
+import { eggBoardReadResultToSection } from './relationalStateSections.ts';
 
 const SECTION_KEYS = [
   'profile', 'eggs', 'content', 'market', 'alliance', 'competition', 'stats', 'settings',
@@ -250,6 +251,17 @@ export function restoreGameStateFromCoreSnapshot(
   const sections = Object.fromEntries(SECTION_KEYS.map((key) => [key, readSection(snapshot, key)])) as Record<SectionKey, RecordValue | null>;
   const missingSections = SECTION_KEYS.filter((key) => sections[key] === null).map((key) => `section:${key}`);
   if (missingSections.length > 0) return { kind: 'partial', missingDomains: missingSections };
+  if (!snapshot.eggBoard || snapshot.eggBoard.status !== 'ready') {
+    return {
+      kind: 'partial',
+      missingDomains: snapshot.eggBoard?.status === 'partial'
+        ? snapshot.eggBoard.reasons.map((reason) => `egg-board:${reason}`)
+        : ['canonical-egg-board-missing'],
+    };
+  }
+  const canonicalEggs = eggBoardReadResultToSection(snapshot.eggBoard);
+  if (!canonicalEggs) return { kind: 'invalid', reason: 'invalid-canonical-egg-board' };
+  sections.eggs = canonicalEggs;
 
   if (snapshot.dragons.some((dragon) => dragon.collectionKind === 'UNCLASSIFIED')) {
     return { kind: 'partial', missingDomains: ['dragon-collection-classification'] };

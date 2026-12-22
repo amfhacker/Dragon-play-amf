@@ -96,6 +96,19 @@ function fixture() {
       schemaVersion: 1,
       data,
     }])),
+    eggBoard: {
+      status: 'ready',
+      reasons: [],
+      snapshot: {
+        schemaVersion: 1,
+        boardVersion: 1,
+        updatedAt: 0,
+        grid: sections.eggs.grid,
+        eggQueue: sections.eggs.eggQueue,
+        breedingEggs: sections.eggs.breedingEggs,
+        luckyBreedingEggs: sections.eggs.luckyBreedingEggs,
+      },
+    },
     feedProgress: null,
     restoration: { status: 'ready', supportedDomains: COMPLETE_DOMAINS, missingDomains: [] },
     preferences: {
@@ -127,6 +140,39 @@ test('adapter reconstructs a non-default synthetic snapshot and preserves all pe
   assert.deepEqual(splitGameState(result.state), splitGameState(source));
   assert.deepEqual(result.state.wallet, { connected: false, address: '' });
   assert.equal(result.state.lastSavedAt, 0);
+});
+
+test('adapter maps the canonical D1 egg board over a stale JSON eggs projection', () => {
+  const { source, snapshot } = fixture();
+  const eggsSection = snapshot.sections.eggs;
+  const eggsData = eggsSection?.data as Record<string, unknown>;
+  const grid = eggsData.grid as Array<Record<string, unknown>>;
+  const changedGrid = grid.map((cell) => ({ ...cell }));
+  const eggOne = changedGrid[6]?.item;
+  changedGrid[6] = { ...changedGrid[6], item: changedGrid[8]?.item };
+  changedGrid[8] = { ...changedGrid[8], item: eggOne };
+  const staleProjection = {
+    ...snapshot,
+    sections: {
+      ...snapshot.sections,
+      eggs: { ...eggsSection, data: { ...eggsData, grid: changedGrid } },
+    },
+  } as PlayerCoreStateSnapshot;
+
+  const result = restore(staleProjection);
+  assert.equal(result.kind, 'ready');
+  if (result.kind === 'ready') {
+    assert.deepEqual(result.state.grid, source.grid);
+    assert.deepEqual(result.state.eggQueue, source.eggQueue);
+  }
+});
+
+test('adapter keeps restoration partial when the canonical egg board is missing', () => {
+  const { snapshot } = fixture();
+  const { eggBoard: _eggBoard, ...withoutBoard } = snapshot;
+  assert.deepEqual(restore(withoutBoard as PlayerCoreStateSnapshot), {
+    kind: 'partial', missingDomains: ['canonical-egg-board-missing'],
+  });
 });
 
 test('React restore gate returns GameState only for a complete snapshot and preserves partial status', () => {

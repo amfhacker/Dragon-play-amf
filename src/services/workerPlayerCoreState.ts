@@ -57,6 +57,7 @@ export interface PlayerCoreStateSnapshot {
     schemaVersion: number;
     data: Record<string, unknown>;
   }>>;
+  eggBoard?: EggBoardReadResult;
   feedProgress?: {
     progressVersion: number;
     totalFeeds: number;
@@ -82,16 +83,21 @@ export interface PlayerCoreStateSnapshot {
   };
 }
 
+export type EggBoardItemType =
+  | 'egg_1' | 'egg_2' | 'egg_3' | 'egg_4' | 'egg_5' | 'egg_6' | 'egg_7' | 'egg_8' | 'egg_9' | 'egg_10'
+  | 'egg_love' | 'grapes' | 'chalice' | 'cornucopia' | 'feast' | 'chest';
+export type EggBoardParentRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'EPIC' | 'LEGENDARY';
+
 export interface EggBoardReadSnapshot {
   schemaVersion: number;
   boardVersion: number;
   updatedAt: number;
-  grid: Array<{ index: number; item: string | null; locked: boolean }>;
-  eggQueue: string[];
+  grid: Array<{ index: number; item: EggBoardItemType | null; locked: boolean }>;
+  eggQueue: EggBoardItemType[];
   breedingEggs: number;
   luckyBreedingEggs: Array<{
     id: string;
-    parentRarity: string;
+    parentRarity: EggBoardParentRarity;
     parentName: string;
     earnedAt: number;
   }>;
@@ -163,13 +169,13 @@ function parseEggBoardReadResult(value: unknown): EggBoardReadResult | null {
     if (!isRecord(cell) || !hasExactKeys(cell, ['index', 'item', 'locked']) || cell.index !== index ||
         !(cell.item === null || typeof cell.item === 'string' && EGG_ITEM_TYPES.has(cell.item)) ||
         typeof cell.locked !== 'boolean' || cell.locked && cell.item !== null) return null;
-    grid.push({ index, item: cell.item as string | null, locked: cell.locked });
+    grid.push({ index, item: cell.item as EggBoardItemType | null, locked: cell.locked });
   }
 
-  const eggQueue: string[] = [];
+  const eggQueue: EggBoardItemType[] = [];
   for (const item of snapshot.eggQueue) {
     if (typeof item !== 'string' || !EGG_ITEM_TYPES.has(item)) return null;
-    eggQueue.push(item);
+    eggQueue.push(item as EggBoardItemType);
   }
   const luckyBreedingEggs: EggBoardReadSnapshot['luckyBreedingEggs'] = [];
   for (const egg of snapshot.luckyBreedingEggs) {
@@ -179,7 +185,7 @@ function parseEggBoardReadResult(value: unknown): EggBoardReadResult | null {
         typeof egg.parentName !== 'string' || egg.parentName.length < 1 || egg.parentName.length > 100 ||
         !isSafeInteger(egg.earnedAt)) return null;
     luckyBreedingEggs.push({
-      id: egg.id, parentRarity: egg.parentRarity, parentName: egg.parentName, earnedAt: egg.earnedAt,
+      id: egg.id, parentRarity: egg.parentRarity as EggBoardParentRarity, parentName: egg.parentName, earnedAt: egg.earnedAt,
     });
   }
   return {
@@ -290,6 +296,8 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
   if (Object.keys(notificationPrefs).length !== notificationKeys.length ||
       Object.keys(notificationPrefs).some((key) => !notificationKeys.includes(key)) ||
       notificationKeys.some((key) => typeof notificationPrefs[key] !== 'boolean')) return null;
+  const eggBoard = parseEggBoardReadResult(value.eggBoard);
+  if (!eggBoard) return null;
 
   return {
     schemaVersion: 2,
@@ -305,6 +313,7 @@ function parseReadySnapshot(value: unknown): PlayerCoreStateSnapshot | null {
     dragons: value.dragons,
     inventory: value.inventory,
     sections,
+    eggBoard,
     feedProgress,
     restoration: {
       status: 'ready',

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readReadyPlayerCoreState } from '../src/services/workerPlayerCoreState.ts';
 
 function snapshot(overrides: Record<string, unknown> = {}) {
-  return {
+  const value: Record<string, unknown> = {
     schemaVersion: 2,
     stateVersion: 0,
     profile: { username: null, firstName: 'Test' },
@@ -18,6 +18,11 @@ function snapshot(overrides: Record<string, unknown> = {}) {
     },
     ...overrides,
   };
+  const restoration = value.restoration as { status?: unknown } | undefined;
+  if (restoration?.status === 'ready' && !Object.hasOwn(value, 'eggBoard')) {
+    value.eggBoard = readyEggBoard();
+  }
+  return value;
 }
 
 function response(coreState: unknown, status = 200): Response {
@@ -196,6 +201,7 @@ test('core-state client marks UNCLASSIFIED dragons as partial', async () => {
 test('core-state client rejects unknown schema and malformed ready snapshots', async () => {
   const oldSchema = await readReadyPlayerCoreState(async () => response(snapshot({ schemaVersion: 1 })));
   const unknownSchema = await readReadyPlayerCoreState(async () => response(snapshot({ schemaVersion: 3 })));
+  const missingEggBoard = await readReadyPlayerCoreState(async () => response(snapshot({ eggBoard: undefined })));
   const malformed = await readReadyPlayerCoreState(async () => response(snapshot({
     wallet: { cornUnits: -1, starsUnits: 0, amfCents: 0, allianceCoinUnits: 0, medalUnits: 0 },
   })));
@@ -214,6 +220,7 @@ test('core-state client rejects unknown schema and malformed ready snapshots', a
 
   assert.deepEqual(oldSchema, { kind: 'unavailable', reason: 'unsupported-schema' });
   assert.deepEqual(unknownSchema, { kind: 'unavailable', reason: 'unsupported-schema' });
+  assert.deepEqual(missingEggBoard, { kind: 'unavailable', reason: 'invalid-response' });
   assert.deepEqual(malformed, { kind: 'unavailable', reason: 'invalid-response' });
   assert.deepEqual(unknownSection, { kind: 'unavailable', reason: 'invalid-response' });
   assert.deepEqual(unknownSectionSchema, { kind: 'unavailable', reason: 'invalid-response' });
