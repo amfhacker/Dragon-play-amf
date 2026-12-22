@@ -2,6 +2,7 @@ import type { D1Database } from './types.ts';
 import { PLAYER_SECTION_SCHEMA_VERSION, PLAYER_STATE_SECTIONS, type PlayerStateSection } from './playerSections.ts';
 import { describeGameStateReadiness, type GameStateReadiness } from './gameStateReadiness.ts';
 import { isCanonicalPlayerSection } from './playerSectionSchemas.ts';
+import { readPlayerEggBoard, type EggBoardReadResult } from './playerEggBoard.ts';
 
 export interface PlayerCoreStateSection {
   stateVersion: number;
@@ -34,6 +35,7 @@ export interface PlayerCoreStateSnapshot {
   inventory: Array<Record<string, unknown>>;
   sections: Partial<Record<PlayerStateSection, PlayerCoreStateSection>>;
   feedProgress: PlayerFeedProgress | null;
+  eggBoard: EggBoardReadResult;
   restoration: GameStateReadiness;
   preferences: {
     muted: boolean;
@@ -232,6 +234,7 @@ export async function readPlayerCoreState(
   ).bind(playerId).first<PlayerCoreStateRow>();
 
   if (!row) return null;
+  const eggBoard = await readPlayerEggBoard(db, playerId);
   const sections = parseSections(row.sections_json);
   const feedProgress = parseFeedProgress(row.feed_progress_json);
   validateFeedProgressConsistency(sections, feedProgress);
@@ -250,6 +253,7 @@ export async function readPlayerCoreState(
     inventory: parseJsonArray(row.inventory_json),
     sections,
     feedProgress,
+    eggBoard,
     restoration: describeGameStateReadiness(sections),
     preferences: {
       muted: Number(row.muted) === 1,

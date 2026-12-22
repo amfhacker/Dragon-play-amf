@@ -12,6 +12,7 @@ export const CORE_STATE_SUPPORTED_DOMAINS = [
   'inventory',
   'display-preferences',
   'versioned-json-sections',
+  'player-egg-board-canonical-read',
 ] as const;
 
 export const GAME_STATE_RESTORE_GAPS = [

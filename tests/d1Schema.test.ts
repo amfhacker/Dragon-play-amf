@@ -762,6 +762,8 @@ test('actual local D1 core-state reader remains fail-closed through React DTO an
       playerId: 'integration-player', section, expectedVersion: 0, data: sections[section],
     }), true);
   }
+  const initializedEggBoard = await initializePlayerEggBoard(d1, 'integration-player', 1700000000000);
+  assert.equal(initializedEggBoard.initialization, 'initialized');
 
   const countsBefore = {
     players: count(db, 'players'),
@@ -769,12 +771,25 @@ test('actual local D1 core-state reader remains fail-closed through React DTO an
     dragons: count(db, 'player_dragons'),
     ledger: count(db, 'wallet_ledger'),
     receipts: count(db, 'operation_receipts'),
+    eggBoards: count(db, 'player_egg_boards'),
+    eggCells: count(db, 'player_egg_cells'),
+    eggQueue: count(db, 'player_egg_queue'),
+    breeding: count(db, 'player_breeding_state'),
+    luckyEggs: count(db, 'player_lucky_breeding_eggs'),
   };
   const snapshot = await readPlayerCoreState(d1, 'integration-player');
   assert.ok(snapshot);
   assert.equal(snapshot.restoration.status, 'partial');
+  assert.ok(snapshot.restoration.supportedDomains.includes('player-egg-board-canonical-read'));
   assert.deepEqual(Object.keys(snapshot.sections).sort(), [...sectionKeys].sort());
   assert.ok(snapshot.restoration.missingDomains.includes('react-game-state-round-trip-adapter'));
+  assert.ok(snapshot.restoration.missingDomains.includes('complete-egg-board-and-breeding-storage'));
+  assert.equal(snapshot.eggBoard.status, 'ready');
+  assert.deepEqual(snapshot.eggBoard.reasons, []);
+  assert.equal(snapshot.eggBoard.snapshot?.boardVersion, 1);
+  assert.deepEqual(snapshot.eggBoard.snapshot?.grid.map((cell) => cell.index),
+    Array.from({ length: 30 }, (_, index) => index));
+  assert.deepEqual(snapshot.eggBoard.snapshot?.eggQueue, ['egg_2', 'egg_1', 'egg_3', 'egg_1', 'grapes']);
 
   const readResult = await readReadyPlayerCoreState(async () => new Response(JSON.stringify({
     ok: true,
@@ -794,6 +809,11 @@ test('actual local D1 core-state reader remains fail-closed through React DTO an
     dragons: count(db, 'player_dragons'),
     ledger: count(db, 'wallet_ledger'),
     receipts: count(db, 'operation_receipts'),
+    eggBoards: count(db, 'player_egg_boards'),
+    eggCells: count(db, 'player_egg_cells'),
+    eggQueue: count(db, 'player_egg_queue'),
+    breeding: count(db, 'player_breeding_state'),
+    luckyEggs: count(db, 'player_lucky_breeding_eggs'),
   }, countsBefore);
   db.close();
 });
