@@ -188,13 +188,13 @@ export function App() {
   } = useGameController();
 
   const cloudStateMessage = cloudStateReadiness === 'd1-snapshot-restored-untrusted'
-    ? 'استُعيد تقدم تجريبي من D1. هذه نسخة يرسلها العميل وغير موثوقة؛ لا تستخدم لإثبات الأرصدة أو الملكية أو الجوائز ولا تعني جاهزية اللعب الحقيقي.'
+    ? 'تم تحميل تقدمك المحفوظ.'
     : cloudStateReadiness === 'd1-snapshot-empty-untrusted'
-      ? 'لا توجد نسخة تجريبية محفوظة بعد؛ سيُحفظ تقدم هذه الجلسة في D1 كـsnapshot غير موثوق.'
+      ? 'ابدأ اللعب، وسيتم حفظ تقدمك تلقائيًا.'
       : cloudStateReadiness === 'd1-snapshot-conflict'
-        ? 'تعارضت نسخة الحفظ مع جهاز آخر؛ أوقفنا الكتابة لتجنب استبدال التقدم بصمت. أعد فتح اللعبة لتحميل أحدث نسخة.'
+        ? 'يوجد تقدم أحدث على جهاز آخر. أعد فتح اللعبة لتحميله قبل المتابعة.'
         : cloudStateReadiness === 'd1-snapshot-save-failed'
-          ? 'تعذر حفظ النسخة التجريبية إلى D1؛ قد لا تُستعاد آخر تغييرات هذه الجلسة.'
+          ? 'تعذر حفظ تقدمك الآن. تحقق من الاتصال ثم أعد المحاولة.'
           : cloudStateReadiness === 'd1-partial'
     ? 'حالة D1 غير مكتملة؛ هذه الواجهة للمعاينة فقط ولا تمثل حفظًا مستعادًا.'
     : cloudStateReadiness === 'd1-ready-unmapped'
