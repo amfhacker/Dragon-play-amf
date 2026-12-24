@@ -10,6 +10,7 @@ import {
   startPlayerDragonBreeding,
   upgradePlayerDragonWithBreedingEggs,
 } from '../workers/api/db/playerProgressionIntents.ts';
+import { consumePlayerIntentQueue, processPlayerIntent } from '../workers/api/playerIntentQueue.ts';
 import type { D1Database, D1PreparedStatement, D1Result, D1Value } from '../workers/api/db/types.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -177,5 +178,40 @@ test('two concurrent XL egg upgrades cannot spend the same inventory or advance 
     .get('progression-player')?.legacy_breeding_eggs, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ?')
     .get('progression-player')?.count, 1);
+  db.close();
+});
+
+test('local Queue consumer applies the D1 intent once and safely replays duplicate delivery', async () => {
+  const db = createDb();
+  const d1 = createD1(db);
+  await setupPlayer(db, d1, { feedsProgress: 100 });
+  const queued = {
+    schemaVersion: 1 as const,
+    kind: 'dragon.breeding.start.v1' as const,
+    playerId: 'progression-player',
+    dragonId: 'progression-player-dragon',
+    operationId: 'queued-breeding-start-0001',
+    expectedStateVersion: 0,
+    acceptedAt: 1700000000000,
+  };
+  const effects: string[] = [];
+  const message = () => ({
+    body: queued,
+    ack() { effects.push('ack'); },
+    retry() { effects.push('retry'); },
+  });
+
+  await consumePlayerIntentQueue({ messages: [message()] }, (payload) =>
+    processPlayerIntent(d1, payload, 1700000000000));
+  await consumePlayerIntentQueue({ messages: [message()] }, (payload) =>
+    processPlayerIntent(d1, payload, 1700000001000));
+
+  assert.deepEqual(effects, ['ack', 'ack']);
+  assert.equal(db.prepare('SELECT corn_units FROM player_wallets WHERE player_id = ?')
+    .get('progression-player')?.corn_units, 4850);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM wallet_ledger WHERE player_id = ? AND operation_id = ?')
+    .get('progression-player', queued.operationId)?.count, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operation_receipts WHERE player_id = ? AND operation_id = ?')
+    .get('progression-player', queued.operationId)?.count, 1);
   db.close();
 });

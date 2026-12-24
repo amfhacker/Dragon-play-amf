@@ -6,6 +6,12 @@ import { readPlayerGameSnapshot, savePlayerGameSnapshot } from './db/playerGameS
 import { isNotificationPreferencesPatch, readPlayerState, savePlayerPreferences } from './db/playerState.ts';
 import type { PlayerPreferencesPatch } from './db/playerState.ts';
 import type { D1Database } from './db/types.ts';
+import {
+  consumePlayerIntentQueue,
+  isPlayerIntentMessage,
+  processPlayerIntent,
+} from './playerIntentQueue.ts';
+import type { PlayerIntentMessage, QueueBatch, QueueProducer } from './playerIntentQueue.ts';
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
 
 export interface Env {
@@ -16,6 +22,7 @@ export interface Env {
   APP_ENV?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_INIT_DATA_MAX_AGE_SECONDS?: string;
+  PLAYER_INTENTS?: QueueProducer;
 }
 
 const SESSION_TTL_SECONDS = 24 * 60 * 60;
@@ -338,6 +345,55 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return json({ ok: true, replayed: result.kind === 'replayed', receipt: result.receipt });
   }
 
+  if (pathname === '/api/player/intents') {
+    if (env.APP_ENV !== 'dev') return json({ ok: false, error: 'not_found' }, 404);
+    if (request.method !== 'POST') return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'POST' });
+    if (!hasSameOrigin(request)) return json({ ok: false, error: 'origin_rejected' }, 403);
+    if (!env.DB || !env.PLAYER_INTENTS) return json({ ok: false, error: 'queue_unavailable' }, 503);
+    const token = sessionCookieToken(request);
+    if (!token) return json({ ok: false, error: 'unauthorized' }, 401);
+    const player = await findAuthenticatedPlayer(env.DB, token);
+    if (!player) return json({ ok: false, error: 'unauthorized' }, 401);
+
+    const rawBody = await readBodyWithinLimit(request, 2048);
+    if (rawBody === null) return json({ ok: false, error: 'request_too_large' }, 413);
+    let body: unknown;
+    try {
+      body = JSON.parse(rawBody) as unknown;
+    } catch {
+      return json({ ok: false, error: 'invalid_json' }, 400);
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return json({ ok: false, error: 'invalid_request' }, 400);
+    }
+    const input = body as Record<string, unknown>;
+    const allowed = new Set(['kind', 'operationId', 'dragonId', 'expectedStateVersion']);
+    if (Object.keys(input).some((key) => !allowed.has(key)) ||
+        (input.kind !== 'dragon.breeding.start.v1' && input.kind !== 'dragon.upgrade.breeding-eggs.v1') ||
+        typeof input.operationId !== 'string' || input.operationId.length < 16 || input.operationId.length > 128 ||
+        !/^[A-Za-z0-9._:-]+$/.test(input.operationId) ||
+        typeof input.dragonId !== 'string' || input.dragonId.length < 1 || input.dragonId.length > 100 ||
+        !Number.isSafeInteger(input.expectedStateVersion) || Number(input.expectedStateVersion) < 0) {
+      return json({ ok: false, error: 'invalid_intent' }, 400);
+    }
+    const message: PlayerIntentMessage = {
+      schemaVersion: 1,
+      kind: input.kind,
+      playerId: player.id,
+      dragonId: input.dragonId,
+      operationId: input.operationId,
+      expectedStateVersion: Number(input.expectedStateVersion),
+      acceptedAt: Date.now(),
+    };
+    if (!isPlayerIntentMessage(message)) return json({ ok: false, error: 'invalid_intent' }, 400);
+    try {
+      await env.PLAYER_INTENTS.send(message, { contentType: 'json' });
+    } catch {
+      return json({ ok: false, error: 'queue_unavailable' }, 503);
+    }
+    return json({ ok: true, accepted: true, operationId: message.operationId }, 202);
+  }
+
   if (pathname === '/api/player/state') {
     if (request.method !== 'GET' && request.method !== 'PUT') {
       return json({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET, PUT' });
@@ -485,5 +541,12 @@ export default {
     const { pathname } = new URL(request.url);
     if (pathname === '/api' || pathname.startsWith('/api/')) return handleApi(request, env);
     return env.ASSETS.fetch(request);
+  },
+  async queue(batch: QueueBatch<unknown>, env: Env): Promise<void> {
+    if (!env.DB) {
+      for (const message of batch.messages) message.retry({ delaySeconds: 30 });
+      return;
+    }
+    await consumePlayerIntentQueue(batch, async (message) => processPlayerIntent(env.DB as D1Database, message));
   },
 };

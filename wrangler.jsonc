@@ -31,6 +31,24 @@
         "binding": "ASSETS",
         "not_found_handling": "single-page-application",
         "run_worker_first": ["/api/*"]
+      },
+      "queues": {
+        "producers": [
+          {
+            "binding": "PLAYER_INTENTS",
+            "queue": "dragon-amf-dev-player-intents"
+          }
+        ],
+        "consumers": [
+          {
+            "queue": "dragon-amf-dev-player-intents",
+            "dead_letter_queue": "dragon-amf-dev-player-intents-dlq",
+            "max_batch_size": 1,
+            "max_batch_timeout": 1,
+            "max_retries": 5,
+            "max_concurrency": 1
+          }
+        ]
       }
     }
   }
