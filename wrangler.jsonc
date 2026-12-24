@@ -18,6 +18,9 @@
       "vars": {
         "APP_ENV": "dev"
       },
+      "triggers": {
+        "crons": ["* * * * *"]
+      },
       "d1_databases": [
         {
           "binding": "DB",

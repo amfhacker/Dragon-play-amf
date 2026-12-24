@@ -12,6 +12,7 @@ import {
   processPlayerIntent,
 } from './playerIntentQueue.ts';
 import type { PlayerIntentMessage, QueueBatch, QueueProducer } from './playerIntentQueue.ts';
+import { processMaturedPlayerBreeding } from './playerBreedingScheduler.ts';
 import { TelegramAuthError, validateTelegramInitData } from './telegramAuth.ts';
 
 export interface Env {
@@ -548,5 +549,13 @@ export default {
       return;
     }
     await consumePlayerIntentQueue(batch, async (message) => processPlayerIntent(env.DB as D1Database, message));
+  },
+  async scheduled(
+    _controller: { scheduledTime: number; cron: string },
+    env: Env,
+    context: { waitUntil(promise: Promise<unknown>): void },
+  ): Promise<void> {
+    if (env.APP_ENV !== 'dev' || !env.DB) return;
+    context.waitUntil(processMaturedPlayerBreeding(env.DB, Date.now()));
   },
 };
